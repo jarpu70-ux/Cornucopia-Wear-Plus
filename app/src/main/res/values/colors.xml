@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="neu_bg">#2C2D4A</color>
+    <color name="neu_text">#ECEBF7</color>
+    <color name="neu_muted">#ABAACB</color>
+    <color name="neu_lavender">#A9A4F5</color>
+    <color name="neu_indigo">#6C64E3</color>
+    <color name="neu_warn">#F2A65A</color>
+</resources>
