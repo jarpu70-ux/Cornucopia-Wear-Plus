@@ -31,8 +31,8 @@ android {
         applicationId = "mx.jorge.cornucopia"
         minSdk = 30
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
 
     signingConfigs {
@@ -88,7 +88,7 @@ dependencies {
     implementation("com.google.zxing:core:3.5.4")
     // BUSCAR: la entrada del sistema del reloj (voz, teclado o escritura a mano).
     implementation("androidx.wear:wear-input:1.1.0")
-    // Mosaico (tile) REPETIR / CATÁLOGO.
+    // Mosaico (tile) de secciones, Inicio, Catálogo y Repetir.
     implementation("androidx.wear.tiles:tiles:1.4.1")
     implementation("androidx.wear.protolayout:protolayout:1.2.1")
     implementation("androidx.concurrent:concurrent-futures:1.2.0")

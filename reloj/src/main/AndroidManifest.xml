@@ -33,7 +33,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- El mosaico abre el Catálogo directo. -->
+        <!-- El mosaico abre Inicio, las secciones T a través de Inicio y el Catálogo. -->
         <activity
             android:name=".CatalogoActivity"
             android:exported="true" />

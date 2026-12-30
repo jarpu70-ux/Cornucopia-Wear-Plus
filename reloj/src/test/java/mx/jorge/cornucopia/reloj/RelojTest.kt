@@ -291,12 +291,53 @@ class RelojTest {
 
     @Test
     fun mosaicoConYSinUltima() {
-        val vacio = Mosaico.tile(ctx)
-        assertNotNull(vacio)
+        val sinUltima = Mosaico.accesos(ctx)
+        assertEquals(listOf("T1", "T1.2", "T1.3", "T2", "T3", "CATÁLOGO", "INICIO"),
+            sinUltima.map { it.label })
+        for (acceso in sinUltima.take(5)) {
+            assertTrue(acceso.primary)
+            assertEquals(InicioActivity::class.java.name, acceso.activity)
+            assertEquals(InicioActivity.EXTRA_ABRIR_SECCION to acceso.label, acceso.extra)
+        }
+        assertEquals(CatalogoActivity::class.java.name, sinUltima[5].activity)
+        assertEquals(InicioActivity::class.java.name, sinUltima[6].activity)
+        assertNull(sinUltima[6].extra)
+        assertNotNull(Mosaico.tile(ctx))
         assertTrue(Mosaico.resources(ctx).idToImageMapping.isEmpty())
         ultima()
-        assertTrue(Mosaico.resources(ctx).idToImageMapping.containsKey(Mosaico.IMAGE))
-        assertTrue(Mosaico.version(ctx) != "0-0")
+        val conUltima = Mosaico.accesos(ctx)
+        assertEquals(sinUltima, conUltima.dropLast(1))
+        assertEquals("REPETIR", conUltima.last().label)
+        assertEquals(ImprimirActivity::class.java.name, conUltima.last().activity)
+        assertEquals(ImprimirActivity.EXTRA_ACTION to ImprimirActivity.ACTION_REPEAT, conUltima.last().extra)
+        assertTrue(Mosaico.resources(ctx).idToImageMapping.isEmpty())
+        assertNotNull(Mosaico.layout(ctx).root)
+    }
+
+    @Test
+    fun mosaicoAbreSeccionesEnFrioYConInicioAbierto() {
+        val controlador = Robolectric.buildActivity(InicioActivity::class.java, Intent(ctx, InicioActivity::class.java)
+            .putExtra(InicioActivity.EXTRA_ABRIR_SECCION, "T1")).setup()
+        val inicio = controlador.get()
+        fun comprobar(seccion: String) {
+            val launched = shadowOf(inicio).nextStartedActivity
+            assertNotNull(launched)
+            assertEquals(SeccionActivity::class.java.name, launched.component!!.className)
+            assertEquals(seccion, launched.getStringExtra(SeccionActivity.EXTRA_SECCION))
+            assertFalse(inicio.intent.hasExtra(InicioActivity.EXTRA_ABRIR_SECCION))
+        }
+        comprobar("T1")
+        for (s in listOf("T1.2", "T1.3", "T2", "T3")) {
+            controlador.newIntent(Intent(ctx, InicioActivity::class.java)
+                .putExtra(InicioActivity.EXTRA_ABRIR_SECCION, s))
+            comprobar(s)
+        }
+        controlador.newIntent(Intent(ctx, InicioActivity::class.java)
+            .putExtra(InicioActivity.EXTRA_ABRIR_SECCION, "INVALIDA"))
+        assertNull(shadowOf(inicio).nextStartedActivity)
+        controlador.newIntent(Intent(ctx, InicioActivity::class.java))
+        assertNull(shadowOf(inicio).nextStartedActivity)
+        controlador.pause().stop().destroy()
     }
 
     // ------------------------------------------------------------------ 1.1: secciones T y densidad

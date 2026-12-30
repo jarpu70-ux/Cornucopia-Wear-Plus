@@ -7,6 +7,10 @@ import android.view.View
 
 /** 1.1 · INICIO: Catálogo y las secciones T, como en el teléfono. */
 class InicioActivity : Activity() {
+    companion object {
+        const val EXTRA_ABRIR_SECCION = "mx.jorge.cornucopia.reloj.ABRIR_SECCION"
+    }
+
     lateinit var scroll: RotaryScrollView
         private set
     private val refresh = Runnable { build() }
@@ -17,6 +21,23 @@ class InicioActivity : Activity() {
         scroll.setBackgroundColor(Ui.BG)
         setContentView(scroll)
         build()
+        if (savedInstanceState == null) abrirSeccionSolicitada(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        abrirSeccionSolicitada(intent)
+    }
+
+    private fun abrirSeccionSolicitada(intent: Intent) {
+        // La actividad de sección sigue siendo privada. Solo se aceptan las cinco claves.
+        val seccion = Secciones.get(intent.getStringExtra(EXTRA_ABRIR_SECCION))
+        intent.removeExtra(EXTRA_ABRIR_SECCION)
+        if (seccion != null) {
+            startActivity(Intent(this, SeccionActivity::class.java)
+                .putExtra(SeccionActivity.EXTRA_SECCION, seccion.key))
+        }
     }
 
     override fun onStart() {
