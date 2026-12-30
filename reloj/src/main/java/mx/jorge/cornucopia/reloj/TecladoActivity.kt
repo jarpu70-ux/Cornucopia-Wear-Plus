@@ -1,6 +1,13 @@
 package mx.jorge.cornucopia.reloj
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.RemoteInput
+import android.speech.RecognizerIntent
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import androidx.wear.input.RemoteInputIntentHelper
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -23,12 +30,17 @@ class TecladoActivity : Activity() {
         const val EXTRA_LABEL = "etiqueta"
         const val EXTRA_VALUE = "valor"
         const val EXTRA_DIGITS = "digitos"
+        const val EXTRA_AUTO_VOICE = "auto_voz"
+        private const val REQ_VOZ = 31
+        private const val REQ_VOZ_WEAR = 32
     }
 
     var texto = ""
         private set
     private var nuevo = true
     private var digitos = 0
+    private var seleccionado = -1
+    private val maxDigits: Int get() = if (intent.getStringExtra(EXTRA_KEY) == "unitPrice") 4 else 8
     private lateinit var display: TextView
     private lateinit var aviso: TextView
     private lateinit var ok: TextView
@@ -38,6 +50,7 @@ class TecladoActivity : Activity() {
         digitos = intent.getIntExtra(EXTRA_DIGITS, 0)
         texto = savedInstanceState?.getString("texto") ?: intent.getStringExtra(EXTRA_VALUE).orEmpty()
         nuevo = savedInstanceState?.getBoolean("nuevo") ?: true
+        seleccionado = savedInstanceState?.getInt("seleccionado", -1) ?: -1
         val side = Ui.screenPx(this)
         val root = FrameLayout(this)
         root.setBackgroundColor(Ui.BG)
@@ -56,9 +69,18 @@ class TecladoActivity : Activity() {
             gravity = Gravity.CENTER
             maxLines = 1
             background = Ui.rounded(Ui.INSET, dp(10).toFloat())
-            contentDescription = "VALOR"
+            contentDescription = "VALOR · TOCA PARA CORREGIR UN DÍGITO"
+            setOnClickListener { seleccionarDigito() }
         }
         at(display, 0.5f, 0.215f, (side * 0.42f).toInt(), (side * 0.1f).toInt())
+        val mic = ImageView(this).apply {
+            setImageResource(R.drawable.ic_mic)
+            contentDescription = "DICTAR NÚMERO"
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.INDIGO) }
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            setOnClickListener { dictar() }
+        }
+        at(mic, 0.20f, 0.215f, (side * 0.14f).toInt(), (side * 0.14f).toInt())
         aviso = Ui.text(this, "", 7.5f, Ui.MUTED, lines = 1)
         at(aviso, 0.5f, 0.292f, (side * 0.6f).toInt(), dp(12))
 
@@ -78,12 +100,16 @@ class TecladoActivity : Activity() {
         }
         setContentView(root)
         refresh()
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_AUTO_VOICE, false)) {
+            root.post { if (!isFinishing && !isDestroyed) dictar() }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("texto", texto)
         outState.putBoolean("nuevo", nuevo)
+        outState.putInt("seleccionado", seleccionado)
     }
 
     private fun tecla(label: String, primary: Boolean = false, action: () -> Unit): TextView = TextView(this).apply {
@@ -110,29 +136,115 @@ class TecladoActivity : Activity() {
         addView(ImageView(this@TecladoActivity).apply { setImageResource(R.drawable.ic_backspace) },
             FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
         setOnClickListener { borrarUno() }
-        setOnLongClickListener { texto = ""; nuevo = false; refresh(); true }
+        setOnLongClickListener { texto = ""; nuevo = false; seleccionado = -1; refresh(); true }
     }
 
     fun escribir(c: String) {
+        if (seleccionado in texto.indices) {
+            // Only replace one digit; a decimal point is never silently moved.
+            if (c.length == 1 && c[0] in '0'..'9' && texto[seleccionado] != '.') {
+                texto = texto.replaceRange(seleccionado, seleccionado + 1, c)
+                seleccionado = -1
+                nuevo = false
+                refresh()
+            }
+            return
+        }
         if (nuevo) { texto = ""; nuevo = false }
         if (c == ".") {
             if (digitos > 0 || texto.contains('.')) return
             if (texto.isEmpty()) texto = "0"
         } else if (digitos > 0 && texto.length >= digitos) return
-        else if (digitos == 0 && texto.replace(".", "").length >= 8) return
+        else if (digitos == 0 && texto.replace(".", "").length >= maxDigits) return
         texto += c
         refresh()
     }
 
     fun borrarUno() {
+        if (seleccionado in texto.indices) {
+            seleccionado = -1
+            refresh()
+            return
+        }
         if (nuevo) { texto = ""; nuevo = false } else if (texto.isNotEmpty()) texto = texto.dropLast(1)
         refresh()
     }
 
     private fun campo() = Secciones.Campo(intent.getStringExtra(EXTRA_KEY).orEmpty(), "", digitos)
 
+    private fun problemaActual(): String? =
+        if (digitos > 0 && texto.any { it !in '0'..'9' }) "SOLO DÍGITOS 0–9"
+        else if (digitos == 0 && texto.count { it in '0'..'9' } > maxDigits) "DEMASIADOS DÍGITOS"
+        else Secciones.problema(campo(), texto)
+
+    private fun seleccionarDigito() {
+        val indices = texto.indices.filter { texto[it] in '0'..'9' }
+        if (indices.isEmpty()) return
+        val opciones = indices.mapIndexed { i, pos -> "DÍGITO " + (i + 1) + ": " + texto[pos] }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("CORREGIR DÍGITO")
+            .setItems(opciones) { _, which ->
+                seleccionado = indices[which]
+                nuevo = false
+                refresh()
+            }.setNegativeButton("CANCELAR", null).show()
+    }
+
+    fun dictar() {
+        val prompt = if (digitos > 0) "DICTA " + digitos + " DÍGITOS, UNO POR UNO"
+            else "DICTA DÍGITOS Y PUNTO DECIMAL"
+        val voice = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        try {
+            startActivityForResult(voice, REQ_VOZ)
+        } catch (_: Exception) {
+            // Wear OS system input may still offer its microphone.
+            try {
+                val input = RemoteInput.Builder("voz_numero").setLabel(prompt).build()
+                val i = RemoteInputIntentHelper.createActionRemoteInputIntent()
+                RemoteInputIntentHelper.putRemoteInputsExtra(i, listOf(input))
+                startActivityForResult(i, REQ_VOZ_WEAR)
+            } catch (_: Exception) {
+                avisar("VOZ NO DISPONIBLE · USA TECLADO")
+            }
+        }
+    }
+
+    private fun avisar(message: String) {
+        aviso.text = message
+        aviso.setTextColor(Ui.WARN)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_VOZ && requestCode != REQ_VOZ_WEAR) return
+        if (resultCode != RESULT_OK || data == null) return
+        val raw: List<String> = if (requestCode == REQ_VOZ)
+            data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).orEmpty()
+        else listOfNotNull(RemoteInput.getResultsFromIntent(data)?.getCharSequence("voz_numero")?.toString())
+        val candidatos = raw.mapNotNull { DictadoNumerico.interpretar(it, digitos, maxDigits) }.distinct()
+        when (candidatos.size) {
+            0 -> avisar("NO COINCIDE · REPITE DÍGITO A DÍGITO")
+            1 -> aplicarDictado(candidatos[0])
+            else -> AlertDialog.Builder(this).setTitle("CONFIRMA LO QUE DIJISTE")
+                .setItems(candidatos.toTypedArray()) { _, which -> aplicarDictado(candidatos[which]) }
+                .setNegativeButton("CANCELAR", null).show()
+        }
+    }
+
+    /** No automatic save: the user reviews the digits and presses OK. */
+    private fun aplicarDictado(value: String) {
+        texto = value
+        nuevo = false
+        seleccionado = -1
+        refresh()
+    }
+
     fun aceptar() {
-        val problema = Secciones.problema(campo(), texto)
+        val problema = problemaActual()
         if (problema != null) {
             aviso.text = problema
             aviso.setTextColor(Ui.WARN)
@@ -144,13 +256,16 @@ class TecladoActivity : Activity() {
     }
 
     private fun refresh() {
-        display.text = texto.ifEmpty { " " }
-        val problema = Secciones.problema(campo(), texto)
+        display.text = if (seleccionado in texto.indices) SpannableString(texto).apply {
+            setSpan(BackgroundColorSpan(Ui.INDIGO_LIGHT), seleccionado, seleccionado + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        } else texto.ifEmpty { " " }
+        val problema = problemaActual()
         aviso.setTextColor(Ui.MUTED)
         aviso.text = when {
-            nuevo -> "ESCRIBE EL NUEVO VALOR"
+            seleccionado in texto.indices -> "ELIGE EL DÍGITO CORRECTO"
+            nuevo -> "DICTA O ESCRIBE EL VALOR"
             problema != null -> problema
-            else -> "LISTO · TOCA OK"
+            else -> "REVISA · TOCA OK"
         }
         ok.alpha = if (problema == null) 1f else 0.45f
     }

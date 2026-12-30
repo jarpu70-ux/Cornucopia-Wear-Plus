@@ -58,13 +58,14 @@ class InicioActivity : Activity() {
             val retry = Ui.button(this, "REINTENTAR", primary = false, sizeSp = 12f)
             retry.setOnClickListener { Enlace.sincronizar(this) }
             content.addView(retry, Ui.wrap(dp(10)))
-        } else {
+        }
+        run {
             val size = dp(38)
             val catalogo = Ui.fila(this, Ui.etiqueta("C", size), "CATÁLOGO", count(copia.productos.size))
             catalogo.setOnClickListener { startActivity(Intent(this, CatalogoActivity::class.java)) }
-            content.addView(catalogo, matchWidth(dp(6)))
+            if (copia.hash.isNotEmpty()) content.addView(catalogo, matchWidth(dp(6)))
             for (s in Secciones.TODAS) {
-                val n = copia.secciones[s.key]?.size ?: 0
+                val n = Catalogo.productosT(this, s.key).size
                 val row = Ui.fila(this, Ui.etiqueta(s.etiqueta, size), s.key, count(n))
                 row.setOnClickListener {
                     startActivity(Intent(this, SeccionActivity::class.java).putExtra(SeccionActivity.EXTRA_SECCION, s.key))
@@ -81,8 +82,8 @@ class InicioActivity : Activity() {
                 build()
             }
             content.addView(toggle, Ui.wrap(dp(10)))
-            content.addView(Ui.text(this, if (directo) "SI NO ENCUENTRA LA IMPRESORA, USA EL TELÉFONO"
-                else "TODO SE IMPRIME POR EL TELÉFONO", 8f, Ui.MUTED, lines = 2), Ui.wrap(dp(4)))
+            content.addView(Ui.text(this, if (directo) "SI NO ENCUENTRA LA IMPRESORA, USA EL TELÉFONO (NO PARA PRODUCTOS LOCALES)"
+                else "POR TELÉFONO · LOS PRODUCTOS LOCALES REQUIEREN DIRECTO", 8f, Ui.MUTED, lines = 2), Ui.wrap(dp(4)))
             val pendientes = Catalogo.pendientesPorMandar(this).size
             if (pendientes > 0) {
                 content.addView(Ui.text(this, if (pendientes == 1) "1 CAMBIO POR CONFIRMAR EN EL TELÉFONO"

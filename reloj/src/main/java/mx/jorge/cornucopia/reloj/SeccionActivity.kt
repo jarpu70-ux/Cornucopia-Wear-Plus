@@ -59,6 +59,12 @@ class SeccionActivity : Activity() {
         }
         row.addView(clear, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(6) })
         header.addView(row, Ui.wrap(dp(7)))
+        val nuevo = Ui.button(this, "+ NUEVO PRODUCTO", sizeSp = 10f)
+        nuevo.setOnClickListener {
+            startActivity(Intent(this, NuevoProductoActivity::class.java)
+                .putExtra(NuevoProductoActivity.EXTRA_SECCION, seccion.key))
+        }
+        header.addView(nuevo, Ui.widthPx(this, (side * 0.65f).toInt(), dp(7)))
         header.layoutParams = AbsListView.LayoutParams(AbsListView.LayoutParams.MATCH_PARENT, AbsListView.LayoutParams.WRAP_CONTENT)
 
         empty = Ui.text(this, "", 11f, Ui.MUTED, lines = 5).apply {
@@ -132,7 +138,7 @@ class SeccionActivity : Activity() {
             pill.text = "“" + query.uppercase() + "”"; pill.setTextColor(Ui.TEXT); clear.visibility = View.VISIBLE
         }
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-        empty.text = if (all.isEmpty()) "NO HAY PRODUCTOS EN ${seccion.key}. SE AGREGAN EN EL TELÉFONO." else "SIN RESULTADOS."
+        empty.text = if (all.isEmpty()) "NO HAY PRODUCTOS EN ${seccion.key}. AGREGA UNO CON + NUEVO PRODUCTO." else "SIN RESULTADOS."
     }
 
     inner class Adapter : BaseAdapter() {
@@ -147,7 +153,11 @@ class SeccionActivity : Activity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val p = items[position]
             val name = p.name.trim().ifEmpty { "SIN NOMBRE" }.uppercase()
-            val detail = Secciones.resumen(p) + if (p.pendiente) " · POR CONFIRMAR" else ""
+            val detail = Secciones.resumen(p) + when {
+                CatalogoManual.esLocal(p.id) -> " · LOCAL"
+                p.pendiente -> " · POR CONFIRMAR"
+                else -> ""
+            }
             val row = (convertView as? FrameLayout) ?: Ui.fila(this@SeccionActivity, circle, name, detail, detalleLineas = 2).apply {
                 layoutParams = AbsListView.LayoutParams(AbsListView.LayoutParams.MATCH_PARENT, AbsListView.LayoutParams.WRAP_CONTENT)
             }

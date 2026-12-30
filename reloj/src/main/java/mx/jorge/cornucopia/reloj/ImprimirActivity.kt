@@ -29,6 +29,7 @@ import org.json.JSONObject
 class ImprimirActivity : Activity() {
     companion object {
         const val EXTRA_ID = "id"
+        const val EXTRA_MANUAL = "manual_temporal"
         /** 1.1: producto de una sección T ("T1", "T1.2", "T1.3", "T2", "T3"). */
         const val EXTRA_SECCION = "seccion"
         /** "repetir" (lo manda el mosaico) = volver a imprimir la última etiqueta. */
@@ -54,6 +55,12 @@ class ImprimirActivity : Activity() {
     private var repetir = false
     private var productId: String? = null
     private var seccion: String? = null
+    private var manual: ProductoT? = null
+    private var soloLocal = false
+    private var ultimaConfirmada: Ultima.Info? = null
+
+    private fun productoT(): ProductoT? = if (intent.hasExtra(EXTRA_MANUAL)) manual
+        else Catalogo.findT(this, seccion, productId)
     private var nombre = ""
     /** Densidades de cada etiqueta: [1], [2] o [1, 2] (D1 & 2 = dos etiquetas por copia). */
     var patron = intArrayOf(1)
@@ -70,10 +77,16 @@ class ImprimirActivity : Activity() {
         repetir = intent.getStringExtra(EXTRA_ACTION) == ACTION_REPEAT
         productId = intent.getStringExtra(EXTRA_ID)
         seccion = intent.getStringExtra(EXTRA_SECCION)
+        manual = CatalogoManual.desdeBundle(intent.getBundleExtra(EXTRA_MANUAL))?.takeIf {
+            it.id == productId && it.seccion == seccion
+        }
+        ultimaConfirmada = if (repetir) Ultima.load(this) else null
+        soloLocal = intent.hasExtra(EXTRA_MANUAL) || CatalogoManual.esLocal(productId) ||
+            (repetir && ultimaConfirmada?.banderas?.split(",")?.contains("local") == true)
         val copia = Catalogo.copia(this)
         when {
             repetir -> {
-                val last = Ultima.load(this)
+                val last = ultimaConfirmada
                 nombre = last?.nombre?.ifBlank { last.codigo } ?: ""
                 val (p, n) = patronDe(last?.densidades.orEmpty(), last?.copias ?: 1)
                 patron = p
@@ -81,7 +94,7 @@ class ImprimirActivity : Activity() {
                 sugerida = patron[0]
             }
             seccion != null -> {
-                val p = Catalogo.findT(this, seccion, productId)
+                val p = productoT()
                 nombre = p?.let { it.name.trim().ifEmpty { "SIN NOMBRE" }.uppercase() + " · " + it.seccion } ?: ""
                 val kind = p?.let { runCatching { Secciones.calcular(it).kind }.getOrNull() } ?: BarcodeKind.CODE128
                 sugerida = copia.sugerida(kind)
@@ -213,7 +226,7 @@ class ImprimirActivity : Activity() {
         content.addView(chipRow, Ui.wrap(dp(3)))
 
         val printer = Ultima.impresora(this).ifEmpty { "IMPRESORA" }
-        val via = (if (Directo.activo(this) && Directo.listo(this)) "DIRECTO" else "POR TELÉFONO") + " · $printer"
+        val via = (if (soloLocal || (Directo.activo(this) && Directo.listo(this))) "DIRECTO" else "POR TELÉFONO") + " · $printer"
         val nota = if (repetir) "COMO LA ÚLTIMA · $via" else "SUGERIDA D$sugerida · $via"
         content.addView(Ui.text(this, nota, 7.5f, Ui.MUTED, lines = 1), Ui.wrap(dp(4)))
         val print = Ui.button(this, "IMPRIMIR", sizeSp = 13f)
@@ -323,7 +336,7 @@ class ImprimirActivity : Activity() {
         if (!repetir && s != null) {
             orden.put("seccion", s)
             // Los campos tal como se ven en el reloj (con los cambios que aún no confirma el teléfono).
-            Catalogo.findT(this, s, productId)?.let { orden.put("campos", JSONObject(it.campos as Map<*, *>)) }
+            productoT()?.let { orden.put("campos", JSONObject(it.campos as Map<*, *>)) }
         }
         return orden
     }
@@ -331,8 +344,8 @@ class ImprimirActivity : Activity() {
     /** 1.2: lo que se imprimiría directo; null = solo se puede por el teléfono. */
     private fun trabajo(): Directo.Trabajo? = runCatching {
         when {
-            repetir -> Ultima.load(this)?.let { Directo.repetir(it, patron, copias) }
-            seccion != null -> Catalogo.findT(this, seccion, productId)?.let { Directo.seccion(it, patron, copias) }
+            repetir -> ultimaConfirmada?.let { Directo.repetir(it, patron, copias) }
+            seccion != null -> productoT()?.let { Directo.seccion(it, patron, copias) }
             else -> Catalogo.find(this, productId)?.let { Directo.catalogo(it, patron, copias) }
         }
     }.getOrNull()
@@ -341,12 +354,18 @@ class ImprimirActivity : Activity() {
         Ui.keepScreenOn(this)
         pedido = Enlace.nuevoPedido()
         val directo = Directo.activo(this) && Directo.listo(this)
+        if (soloLocal && !directo) {
+            showResult(false, "ACTIVA LA IMPRESIÓN DIRECTA Y SINCRONIZA LA IMPRESORA. ESTE PRODUCTO SOLO EXISTE EN EL RELOJ.", null)
+            return
+        }
         if (directo && !Directo.tienePermisos(this)) {
             requestPermissions(Directo.PERMISOS, REQUEST_BLUETOOTH)
             return
         }
         val t = if (directo) trabajo() else null
-        if (t != null) imprimirDirecto(t) else enviarAlTelefono("ENVIANDO AL TELÉFONO…")
+        if (t != null) imprimirDirecto(t)
+        else if (soloLocal) showResult(false, "REVISA LOS CAMPOS DEL PRODUCTO LOCAL.", null)
+        else enviarAlTelefono("ENVIANDO AL TELÉFONO…")
     }
 
     @Deprecated("Deprecated in Java")
@@ -355,6 +374,7 @@ class ImprimirActivity : Activity() {
         if (requestCode != REQUEST_BLUETOOTH) return
         val t = if (Directo.tienePermisos(this)) trabajo() else null
         if (t != null) imprimirDirecto(t)
+        else if (soloLocal) showResult(false, "CONCEDE PERMISO DE BLUETOOTH PARA IMPRIMIR EL PRODUCTO LOCAL.", null)
         else enviarAlTelefono("SIN PERMISO DE BLUETOOTH · POR EL TELÉFONO…")
     }
 
@@ -368,13 +388,13 @@ class ImprimirActivity : Activity() {
             if (r.error == null) {
                 // El mosaico del reloj y el registro del teléfono.
                 guardarUltima(app, t)
-                Enlace.avisarImpreso(app, orden, r.impresas)
+                if (!soloLocal) Enlace.avisarImpreso(app, orden, r.impresas)
             }
             if (isDestroyed || fase != Fase.IMPRIMIENDO) return@launch
             when {
                 r.error == null -> showResult(true, "", Enlace.Estado(pedido, "listo", t.nombre, r.impresas, r.total,
                     Directo.impresora(app), Directo.quedan(app)))
-                r.porTelefono -> enviarAlTelefono("NO LA ENCONTRÉ DIRECTO · POR EL TELÉFONO…")
+                r.porTelefono && !soloLocal -> enviarAlTelefono("NO LA ENCONTRÉ DIRECTO · POR EL TELÉFONO…")
                 else -> showResult(false, r.mensaje, Enlace.Estado(pedido, "error", r.mensaje, r.impresas, r.total, "", -1))
             }
         }
@@ -386,9 +406,10 @@ class ImprimirActivity : Activity() {
             java.io.ByteArrayOutputStream().also { label.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
                 .toByteArray()
         }.getOrNull()
-        val previa = if (repetir) Ultima.load(context) else null
+        val previa = ultimaConfirmada
         val banderas = previa?.banderas ?: ((if (seccion == "T1.2") "t12," else "") +
-            (if (seccion == "T1.3" || seccion == "T3") "original," else "") + (if (seccion == "T1") "startB," else ""))
+            (if (seccion == "T1.3" || seccion == "T3") "original," else "") + (if (seccion == "T1") "startB," else "") +
+            (if (soloLocal) "local," else ""))
         Ultima.save(context, Ultima.Info(t.nombre, t.display, t.densidades.size, Directo.impresora(context),
             Directo.quedan(context), System.currentTimeMillis(), t.densidades.joinToString(","), t.payload,
             t.kind.name, banderas), png)
@@ -396,6 +417,10 @@ class ImprimirActivity : Activity() {
     }
 
     private fun enviarAlTelefono(mensaje: String) {
+        if (soloLocal) {
+            showResult(false, "PRODUCTO LOCAL · SOLO SE PUEDE IMPRIMIR DIRECTAMENTE DESDE EL RELOJ.", null)
+            return
+        }
         if (fase != Fase.IMPRIMIENDO) showProgress(mensaje) else statusView?.text = mensaje
         stopListening()
         stopListening = Enlace.escuchar(this) { onEstado(it) }

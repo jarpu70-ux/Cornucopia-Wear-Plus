@@ -124,7 +124,7 @@ object Catalogo {
             val c = e.optJSONObject("campos") ?: return@map p
             for (k in c.keys()) if (campos.containsKey(k)) campos[k] = c.optString(k)
             p.copy(campos = campos, pendiente = campos != p.campos)
-        }
+        } + CatalogoManual.productos(context, seccion)
     }
 
     fun findT(context: Context, seccion: String?, id: String?): ProductoT? {
@@ -134,6 +134,7 @@ object Catalogo {
 
     /** Cambio hecho en el reloj: se ve de inmediato y se manda al teléfono. */
     fun editarT(context: Context, seccion: String, id: String, campo: String, valor: String): ProductoT? {
+        if (CatalogoManual.esLocal(id)) return CatalogoManual.editar(context, seccion, id, campo, valor)
         val actual = findT(context, seccion, id) ?: return null
         val campos = LinkedHashMap(actual.campos)
         campos[campo] = valor

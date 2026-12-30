@@ -1,6 +1,10 @@
 package mx.jorge.cornucopia.reloj
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.widget.EditText
+import android.text.InputFilter
+import android.widget.Toast
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -64,7 +68,7 @@ class FichaTActivity : Activity() {
         val s = seccionKey ?: return
         val id = productId ?: return
         val updated = Catalogo.editarT(this, s, id, key, value) ?: return
-        Enlace.guardar(this, updated)
+        if (!CatalogoManual.esLocal(updated.id)) Enlace.guardar(this, updated)
         build()
     }
 
@@ -112,8 +116,21 @@ class FichaTActivity : Activity() {
 
         val fieldWidth = (side * 0.7f).toInt()
         for (campo in seccion.campos) {
-            val box = campoView(campo.label, p.campos[campo.key].orEmpty().ifEmpty { "—" }, campo.editable)
-            if (campo.editable) box.setOnClickListener {
+            val localSuffix = CatalogoManual.esLocal(p.id) && campo.key == "suffix"
+            val box = campoView(if (localSuffix) "SUFIJO · 1 LETRA O DÍGITO" else campo.label,
+                p.campos[campo.key].orEmpty().ifEmpty { "—" }, campo.editable || localSuffix)
+            if (localSuffix) box.setOnClickListener {
+                val input = EditText(this).apply {
+                    setSingleLine(true); filters = arrayOf(InputFilter.LengthFilter(1))
+                    setText(p.campos[campo.key].orEmpty())
+                }
+                AlertDialog.Builder(this).setTitle("SUFIJO").setView(input)
+                    .setPositiveButton("OK") { _, _ ->
+                        val value = input.text.toString().trim()
+                        if (value.matches(Regex("[A-Za-z0-9]"))) cambiar(campo.key, value)
+                        else Toast.makeText(this, "USA UNA LETRA O DÍGITO", Toast.LENGTH_SHORT).show()
+                    }.setNegativeButton("CANCELAR", null).show()
+            } else if (campo.editable) box.setOnClickListener {
                 startActivityForResult(Intent(this, TecladoActivity::class.java)
                     .putExtra(TecladoActivity.EXTRA_KEY, campo.key)
                     .putExtra(TecladoActivity.EXTRA_LABEL, campo.label)
@@ -124,6 +141,9 @@ class FichaTActivity : Activity() {
         }
         calculo.getOrNull()?.extras?.forEach { (label, value) ->
             content.addView(campoView(label, value, false, Ui.LAV), Ui.widthPx(this, fieldWidth, dp(5)))
+        }
+        if (CatalogoManual.esLocal(p.id)) {
+            content.addView(Ui.text(this, "PRODUCTO LOCAL · IMPRESIÓN DIRECTA", 9f, Ui.MUTED, lines = 2), Ui.wrap(dp(6)))
         }
         if (p.pendiente) {
             content.addView(Ui.text(this, "CAMBIOS POR CONFIRMAR EN EL TELÉFONO", 8.5f, Ui.WARN, lines = 2), Ui.wrap(dp(6)))
@@ -137,6 +157,16 @@ class FichaTActivity : Activity() {
                 .putExtra(ImprimirActivity.EXTRA_SECCION, p.seccion).putExtra(ImprimirActivity.EXTRA_ID, p.id))
         }
         content.addView(print, Ui.widthPx(this, (side * 0.48f).toInt(), dp(9)))
+        if (CatalogoManual.esLocal(p.id)) {
+            content.addView(Ui.button(this, "ELIMINAR LOCAL", primary = false, sizeSp = 10f).apply {
+                setOnClickListener {
+                    AlertDialog.Builder(this@FichaTActivity).setTitle("¿ELIMINAR PRODUCTO?")
+                        .setMessage(p.name).setPositiveButton("ELIMINAR") { _, _ ->
+                            if (CatalogoManual.eliminar(this@FichaTActivity, p.id)) finish()
+                        }.setNegativeButton("CANCELAR", null).show()
+                }
+            }, Ui.widthPx(this, fieldWidth, dp(6)))
+        }
 
         val y = scroll.scrollY
         scroll.removeAllViews()
