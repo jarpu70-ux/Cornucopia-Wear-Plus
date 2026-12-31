@@ -4,9 +4,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.RemoteInput
 import android.speech.RecognizerIntent
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.BackgroundColorSpan
 import androidx.wear.input.RemoteInputIntentHelper
 import android.content.Intent
 import android.content.ComponentName
@@ -62,7 +59,6 @@ class TecladoActivity : Activity() {
         private set
     private var nuevo = true
     private var digitos = 0
-    private var seleccionado = -1
     private val maxDigits: Int get() = if (intent.getStringExtra(EXTRA_KEY) == "unitPrice") 4 else 8
     private lateinit var display: TextView
     private lateinit var aviso: TextView
@@ -73,7 +69,6 @@ class TecladoActivity : Activity() {
         digitos = intent.getIntExtra(EXTRA_DIGITS, 0)
         texto = savedInstanceState?.getString("texto") ?: intent.getStringExtra(EXTRA_VALUE).orEmpty()
         nuevo = savedInstanceState?.getBoolean("nuevo") ?: true
-        seleccionado = savedInstanceState?.getInt("seleccionado", -1) ?: -1
         val side = Ui.screenPx(this)
         val root = FrameLayout(this)
         root.setBackgroundColor(Ui.BG)
@@ -92,8 +87,8 @@ class TecladoActivity : Activity() {
             gravity = Gravity.CENTER
             maxLines = 1
             background = Ui.rounded(Ui.INSET, dp(10).toFloat())
-            contentDescription = "VALOR · TOCA PARA CORREGIR UN DÍGITO"
-            setOnClickListener { seleccionarDigito() }
+            contentDescription = "VALOR · TOCA PARA REESCRIBIR EL NÚMERO"
+            setOnClickListener { nuevo = true; refresh() }
         }
         at(display, 0.5f, 0.215f, (side * 0.42f).toInt(), (side * 0.1f).toInt())
         val mic = ImageView(this).apply {
@@ -132,7 +127,6 @@ class TecladoActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString("texto", texto)
         outState.putBoolean("nuevo", nuevo)
-        outState.putInt("seleccionado", seleccionado)
     }
 
     private fun tecla(label: String, primary: Boolean = false, action: () -> Unit): TextView = TextView(this).apply {
@@ -159,20 +153,12 @@ class TecladoActivity : Activity() {
         addView(ImageView(this@TecladoActivity).apply { setImageResource(R.drawable.ic_backspace) },
             FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
         setOnClickListener { borrarUno() }
-        setOnLongClickListener { texto = ""; nuevo = false; seleccionado = -1; refresh(); true }
+        setOnLongClickListener { texto = ""; nuevo = false; refresh(); true }
     }
 
     fun escribir(c: String) {
-        if (seleccionado in texto.indices) {
-            // Only replace one digit; a decimal point is never silently moved.
-            if (c.length == 1 && c[0] in '0'..'9' && texto[seleccionado] != '.') {
-                texto = texto.replaceRange(seleccionado, seleccionado + 1, c)
-                seleccionado = -1
-                nuevo = false
-                refresh()
-            }
-            return
-        }
+        if (c == "." && digitos > 0) return
+        if (c != "." && (c.length != 1 || c[0] !in '0'..'9')) return
         if (nuevo) { texto = ""; nuevo = false }
         if (c == ".") {
             if (digitos > 0 || texto.contains('.')) return
@@ -184,11 +170,6 @@ class TecladoActivity : Activity() {
     }
 
     fun borrarUno() {
-        if (seleccionado in texto.indices) {
-            seleccionado = -1
-            refresh()
-            return
-        }
         if (nuevo) { texto = ""; nuevo = false } else if (texto.isNotEmpty()) texto = texto.dropLast(1)
         refresh()
     }
@@ -199,18 +180,6 @@ class TecladoActivity : Activity() {
         if (digitos > 0 && texto.any { it !in '0'..'9' }) "SOLO DÍGITOS 0–9"
         else if (digitos == 0 && texto.count { it in '0'..'9' } > maxDigits) "DEMASIADOS DÍGITOS"
         else Secciones.problema(campo(), texto)
-
-    private fun seleccionarDigito() {
-        val indices = texto.indices.filter { texto[it] in '0'..'9' }
-        if (indices.isEmpty()) return
-        val opciones = indices.mapIndexed { i, pos -> "DÍGITO " + (i + 1) + ": " + texto[pos] }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("CORREGIR DÍGITO")
-            .setItems(opciones) { _, which ->
-                seleccionado = indices[which]
-                nuevo = false
-                refresh()
-            }.setNegativeButton("CANCELAR", null).show()
-    }
 
     fun dictar() {
         val prompt = if (digitos > 0) "DICTA " + digitos + " DÍGITOS, UNO POR UNO"
@@ -281,7 +250,7 @@ class TecladoActivity : Activity() {
         else listOfNotNull(RemoteInput.getResultsFromIntent(data)?.getCharSequence("voz_numero")?.toString())
         val candidatos = raw.mapNotNull { DictadoNumerico.interpretar(it, digitos, maxDigits) }.distinct()
         when (candidatos.size) {
-            0 -> avisar("NO COINCIDE · REPITE DÍGITO A DÍGITO")
+            0 -> avisar("NO COINCIDE · DICTA O ESCRIBE")
             1 -> aplicarDictado(candidatos[0])
             else -> AlertDialog.Builder(this).setTitle("CONFIRMA LO QUE DIJISTE")
                 .setItems(candidatos.toTypedArray()) { _, which -> aplicarDictado(candidatos[which]) }
@@ -290,10 +259,10 @@ class TecladoActivity : Activity() {
     }
 
     /** No automatic save: the user reviews the digits and presses OK. */
-    private fun aplicarDictado(value: String) {
+    internal fun aplicarDictado(value: String) {
         texto = value
-        nuevo = false
-        seleccionado = -1
+        // El número dictado queda visible para confirmar; la primera tecla escribe uno nuevo.
+        nuevo = true
         refresh()
     }
 
@@ -310,15 +279,13 @@ class TecladoActivity : Activity() {
     }
 
     private fun refresh() {
-        display.text = if (seleccionado in texto.indices) SpannableString(texto).apply {
-            setSpan(BackgroundColorSpan(Ui.INDIGO_LIGHT), seleccionado, seleccionado + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        } else texto.ifEmpty { " " }
+        display.text = texto.ifEmpty { " " }
         val problema = problemaActual()
         aviso.setTextColor(Ui.MUTED)
         aviso.text = when {
-            seleccionado in texto.indices -> "ELIGE EL DÍGITO CORRECTO"
-            nuevo -> "DICTA O ESCRIBE EL VALOR"
+            nuevo && texto.isEmpty() -> "DICTA O ESCRIBE EL VALOR"
             problema != null -> problema
+            nuevo -> "REVISA · OK O REESCRIBE"
             else -> "REVISA · TOCA OK"
         }
         ok.alpha = if (problema == null) 1f else 0.45f

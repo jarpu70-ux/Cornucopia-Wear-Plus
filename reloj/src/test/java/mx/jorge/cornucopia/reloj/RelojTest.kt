@@ -483,6 +483,38 @@ class RelojTest {
     }
 
     @Test
+    fun tecladoReescribeLineaCompletaTrasDictado() {
+        val teclado = Robolectric.buildActivity(TecladoActivity::class.java, Intent(ctx, TecladoActivity::class.java)
+            .putExtra(TecladoActivity.EXTRA_KEY, "weight").putExtra(TecladoActivity.EXTRA_LABEL, "PESO")
+            .putExtra(TecladoActivity.EXTRA_VALUE, "99999").putExtra(TecladoActivity.EXTRA_DIGITS, 5)).setup().get()
+        teclado.aplicarDictado("00123")
+        assertEquals("00123", teclado.texto)
+        assertFalse(teclado.isFinishing)
+        teclado.escribir("0")
+        assertEquals("0", teclado.texto)
+        for (c in listOf("0", "4", "5", "6")) teclado.escribir(c)
+        assertEquals("00456", teclado.texto)
+
+        // Tocar la línea no abre un menú ni borra el valor hasta volver a escribir.
+        val found = ArrayList<View>()
+        teclado.window.decorView.findViewsWithText(found, "VALOR · TOCA PARA REESCRIBIR EL NÚMERO",
+            View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+        assertEquals(1, found.size)
+        found.single().performClick()
+        assertEquals("00456", teclado.texto)
+        teclado.escribir("7")
+        assertEquals("7", teclado.texto)
+        teclado.aceptar()
+        assertFalse(teclado.isFinishing)
+
+        // Un nuevo dictado se puede confirmar sin reescribir nada.
+        teclado.aplicarDictado("00081")
+        teclado.aceptar()
+        assertTrue(teclado.isFinishing)
+        assertEquals("00081", shadowOf(teclado).resultIntent.getStringExtra(TecladoActivity.EXTRA_VALUE))
+    }
+
+    @Test
     fun fichaTCambiaUnCampo() {
         instalar()
         val ficha = Robolectric.buildActivity(FichaTActivity::class.java, Intent(ctx, FichaTActivity::class.java)
