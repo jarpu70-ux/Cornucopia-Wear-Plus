@@ -9,6 +9,9 @@ import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import androidx.wear.input.RemoteInputIntentHelper
 import android.content.Intent
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -33,6 +36,26 @@ class TecladoActivity : Activity() {
         const val EXTRA_AUTO_VOICE = "auto_voz"
         private const val REQ_VOZ = 31
         private const val REQ_VOZ_WEAR = 32
+
+        // Se solicita reconocimiento local, pero depende del proveedor y sus idiomas instalados.
+        internal fun intentDictado(prompt: String) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+
+        internal data class ServicioVoz(val nombre: String, val componente: ComponentName) {
+            fun intent(voice: Intent): Intent = Intent(voice).setComponent(componente)
+        }
+
+        internal fun serviciosVoz(pm: PackageManager, encontrados: List<ResolveInfo>): List<ServicioVoz> =
+            encontrados.mapNotNull { info ->
+                val act = info.activityInfo ?: return@mapNotNull null
+                if (!act.exported || !act.enabled) return@mapNotNull null
+                val nombre = info.loadLabel(pm).toString().ifBlank { act.packageName }
+                ServicioVoz(nombre, ComponentName(act.packageName, act.name))
+            }.distinctBy { it.componente }.sortedWith(compareBy({ it.nombre }, { it.componente.flattenToString() }))
     }
 
     var texto = ""
@@ -192,23 +215,54 @@ class TecladoActivity : Activity() {
     fun dictar() {
         val prompt = if (digitos > 0) "DICTA " + digitos + " DÍGITOS, UNO POR UNO"
             else "DICTA DÍGITOS Y PUNTO DECIMAL"
-        val voice = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-        try {
-            startActivityForResult(voice, REQ_VOZ)
+        val voice = intentDictado(prompt)
+        val servicios = try {
+            serviciosVoz(packageManager, packageManager.queryIntentActivities(voice, PackageManager.MATCH_DEFAULT_ONLY))
         } catch (_: Exception) {
-            // Wear OS system input may still offer its microphone.
-            try {
-                val input = RemoteInput.Builder("voz_numero").setLabel(prompt).build()
-                val i = RemoteInputIntentHelper.createActionRemoteInputIntent()
-                RemoteInputIntentHelper.putRemoteInputsExtra(i, listOf(input))
-                startActivityForResult(i, REQ_VOZ_WEAR)
-            } catch (_: Exception) {
-                avisar("VOZ NO DISPONIBLE · USA TECLADO")
-            }
+            emptyList()
+        }
+        if (servicios.isNotEmpty()) {
+            // Se elige explícitamente cada vez. No se usa la preferencia «Siempre» de Android,
+            // ni se cambia la configuración global del reloj.
+            val repetidos = servicios.groupingBy { it.nombre }.eachCount()
+            val opciones = servicios.map { servicio ->
+                if (repetidos[servicio.nombre] == 1) servicio.nombre
+                else servicio.nombre + " · " + servicio.componente.packageName
+            } + listOf("SELECTOR DEL SISTEMA", "ENTRADA DEL RELOJ")
+            AlertDialog.Builder(this).setTitle("ELIGE SERVICIO DE VOZ")
+                .setItems(opciones.toTypedArray()) { _, which ->
+                    if (which == servicios.size) abrirSelectorSistema(voice, prompt)
+                    else if (which == servicios.size + 1) abrirEntradaWear(prompt)
+                    else try {
+                        startActivityForResult(servicios[which].intent(voice), REQ_VOZ)
+                    } catch (_: Exception) {
+                        avisar("SERVICIO NO DISPONIBLE · ELIGE OTRO")
+                    }
+                }
+                .setNegativeButton("CANCELAR", null).show()
+        } else {
+            // Algunos relojes no exponen los componentes por separado. El selector del sistema
+            // es el segundo intento; no se relanza implícitamente al proveedor predeterminado.
+            abrirSelectorSistema(voice, prompt)
+        }
+    }
+
+    private fun abrirSelectorSistema(voice: Intent, prompt: String) {
+        try {
+            startActivityForResult(Intent.createChooser(voice, "ELIGE SERVICIO DE VOZ"), REQ_VOZ)
+        } catch (_: Exception) {
+            abrirEntradaWear(prompt)
+        }
+    }
+
+    private fun abrirEntradaWear(prompt: String) {
+        try {
+            val input = RemoteInput.Builder("voz_numero").setLabel(prompt).build()
+            val i = RemoteInputIntentHelper.createActionRemoteInputIntent()
+            RemoteInputIntentHelper.putRemoteInputsExtra(i, listOf(input))
+            startActivityForResult(i, REQ_VOZ_WEAR)
+        } catch (_: Exception) {
+            avisar("VOZ NO DISPONIBLE · USA TECLADO")
         }
     }
 

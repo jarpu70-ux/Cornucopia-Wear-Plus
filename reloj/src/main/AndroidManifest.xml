@@ -8,6 +8,13 @@
         android:required="false" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Android 11+: descubrir los servicios de reconocimiento seleccionables sin consultar todas las apps. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

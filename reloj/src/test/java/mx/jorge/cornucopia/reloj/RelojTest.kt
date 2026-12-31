@@ -424,6 +424,35 @@ class RelojTest {
     }
 
     @Test
+    fun dictadoEligeComponentesSinUsarPredeterminado() {
+        val voice = TecladoActivity.intentDictado("DICTA 7 DÍGITOS")
+        assertEquals(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH, voice.action)
+        assertTrue(voice.getBooleanExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, false))
+        assertEquals("es-MX", voice.getStringExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE))
+        assertNull(voice.component)
+        fun proveedor(paquete: String, nombre: String, exportado: Boolean = true) =
+            android.content.pm.ResolveInfo().apply {
+                nonLocalizedLabel = nombre
+                activityInfo = android.content.pm.ActivityInfo().apply {
+                    packageName = paquete
+                    name = paquete + ".Recognizer"
+                    enabled = true
+                    exported = exportado
+                }
+            }
+        val samsung = proveedor("prueba.samsung", "Samsung")
+        val google = proveedor("prueba.google", "Google")
+        val servicios = TecladoActivity.serviciosVoz(ctx.packageManager,
+            listOf(samsung, google, google, proveedor("prueba.privado", "No exportado", false)))
+        assertEquals(listOf("Google", "Samsung"), servicios.map { it.nombre })
+        val elegido = servicios.single { it.nombre == "Samsung" }.intent(voice)
+        assertEquals(android.content.ComponentName("prueba.samsung", "prueba.samsung.Recognizer"), elegido.component)
+        assertTrue(elegido.getBooleanExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, false))
+        assertEquals("es-MX", elegido.getStringExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE))
+        assertNull(voice.component)
+    }
+
+    @Test
     fun tecladoNumerico() {
         val digitos = Robolectric.buildActivity(TecladoActivity::class.java, Intent(ctx, TecladoActivity::class.java)
             .putExtra(TecladoActivity.EXTRA_KEY, "weight").putExtra(TecladoActivity.EXTRA_LABEL, "PESO KG · 5 DÍGITOS")
