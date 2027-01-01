@@ -91,6 +91,9 @@ class CatalogoActivity : Activity() {
         }
         searchRow.addView(clear, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(6) })
         header.addView(searchRow, Ui.wrap(dp(7)))
+        val nuevo = Ui.button(this, "+ NUEVO PRODUCTO", sizeSp = 10f)
+        nuevo.setOnClickListener { startActivity(Intent(this, NuevoCatalogoActivity::class.java)) }
+        header.addView(nuevo, Ui.widthPx(this, (side * 0.65f).toInt(), dp(7)))
         header.layoutParams = AbsListView.LayoutParams(AbsListView.LayoutParams.MATCH_PARENT, AbsListView.LayoutParams.WRAP_CONTENT)
 
         emptyBox = Ui.column(this).apply { setPadding(dp(18), dp(10), dp(18), dp(4)) }
@@ -152,12 +155,13 @@ class CatalogoActivity : Activity() {
     private fun reload() {
         if (isDestroyed) return
         val copia = Catalogo.copia(this)
-        val items = Catalogo.buscar(copia.productos, query)
+        val productos = Catalogo.productos(this)
+        val items = Catalogo.buscar(productos, query)
         adapter.set(items)
-        val total = copia.productos.size
-        val llego = copia.hash.isNotEmpty() || copia.productos.isNotEmpty()
+        val total = productos.size
+        val llego = copia.hash.isNotEmpty() || productos.isNotEmpty()
         count.text = when {
-            copia.productos.isEmpty() -> "SIN PRODUCTOS"
+            productos.isEmpty() -> "SIN PRODUCTOS"
             query.isEmpty() -> if (total == 1) "1 PRODUCTO" else "$total PRODUCTOS"
             else -> "${items.size} DE $total"
         }
@@ -177,9 +181,9 @@ class CatalogoActivity : Activity() {
                 emptyText.text = "AÚN NO LLEGA EL CATÁLOGO. ABRE CORNUCOPIA EN EL TELÉFONO (1.30 O MÁS NUEVA)."
                 retry.visibility = View.VISIBLE
             }
-            copia.productos.isEmpty() -> {
+            productos.isEmpty() -> {
                 emptyBox.visibility = View.VISIBLE
-                emptyText.text = "EL CATÁLOGO ESTÁ VACÍO. LOS PRODUCTOS SE AGREGAN EN EL TELÉFONO."
+                emptyText.text = "EL CATÁLOGO ESTÁ VACÍO. USA + NUEVO PRODUCTO."
                 retry.visibility = View.GONE
             }
             items.isEmpty() -> {
@@ -246,7 +250,7 @@ class CatalogoActivity : Activity() {
             val holder = (convertView?.tag as? Holder) ?: Holder()
             val p = items[position]
             holder.name.text = Catalogo.nombre(p)
-            holder.details.text = Catalogo.detalles(p)
+            holder.details.text = if (CatalogoManual.esLocal(this@CatalogoActivity, p.id)) "PENDIENTE · " + Catalogo.detalles(p) else Catalogo.detalles(p)
             holder.photo.setImageBitmap(thumb(p))
             holder.root.contentDescription = Catalogo.nombre(p)
             return holder.root

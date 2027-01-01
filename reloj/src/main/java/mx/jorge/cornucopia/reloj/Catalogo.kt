@@ -38,6 +38,7 @@ object Catalogo {
         val secciones: Map<String, List<ProductoT>> = emptyMap(),
         /** Densidad sugerida por tipo de código ("CODE128", "EAN"). */
         val sugerida: Map<String, Int> = emptyMap(),
+        val recibosManuales: Map<String, Pair<Long, String>> = emptyMap(),
     ) {
         val vacia: Boolean get() = productos.isEmpty() && secciones.values.all { it.isEmpty() }
         fun sugerida(kind: BarcodeKind): Int =
@@ -64,7 +65,13 @@ object Catalogo {
         return loaded
     }
 
-    fun find(context: Context, id: String?): Producto? = id?.let { wanted -> copia(context).productos.firstOrNull { it.id == wanted } }
+    fun productos(context: Context): List<Producto> {
+        val local = CatalogoManual.catalogo(context)
+        val ids = local.map { it.id }.toSet()
+        return copia(context).productos.filterNot { it.id in ids } + local
+    }
+
+    fun find(context: Context, id: String?): Producto? = id?.let { wanted -> productos(context).firstOrNull { it.id == wanted } }
 
     fun parse(text: String): Copia {
         val root = JSONObject(text)
@@ -94,7 +101,11 @@ object Catalogo {
         }
         val sugerida = HashMap<String, Int>()
         root.optJSONObject("sugerida")?.let { o -> for (k in listOf("CODE128", "EAN")) if (o.has(k)) sugerida[k] = o.optInt(k, 1) }
-        return Copia(out, root.optString("impresora"), root.optString("hash"), secciones, sugerida)
+        val recibos = LinkedHashMap<String, Pair<Long, String>>()
+        root.optJSONObject("manuales")?.let { o ->
+            for (id in o.keys()) o.optJSONObject(id)?.let { r -> recibos[id] = r.optLong("revision") to r.optString("estado") }
+        }
+        return Copia(out, root.optString("impresora"), root.optString("hash"), secciones, sugerida, recibos)
     }
 
     // ------------------------------------------------------------------ secciones T y cambios del reloj
@@ -117,14 +128,16 @@ object Catalogo {
         val base = copia(context).secciones[seccion].orEmpty()
         val pend = pendientes(context)
         val now = System.currentTimeMillis()
-        return base.map { p ->
+        val manuales = CatalogoManual.productos(context, seccion)
+        val ids = manuales.map { it.id }.toSet()
+        return base.filterNot { it.id in ids }.map { p ->
             val e = pend.optJSONObject(clave(seccion, p.id)) ?: return@map p
             if (now - e.optLong("hora") > PENDIENTE_MS) return@map p
             val campos = LinkedHashMap(p.campos)
             val c = e.optJSONObject("campos") ?: return@map p
             for (k in c.keys()) if (campos.containsKey(k)) campos[k] = c.optString(k)
             p.copy(campos = campos, pendiente = campos != p.campos)
-        } + CatalogoManual.productos(context, seccion)
+        } + manuales
     }
 
     fun findT(context: Context, seccion: String?, id: String?): ProductoT? {
@@ -134,7 +147,7 @@ object Catalogo {
 
     /** Cambio hecho en el reloj: se ve de inmediato y se manda al teléfono. */
     fun editarT(context: Context, seccion: String, id: String, campo: String, valor: String): ProductoT? {
-        if (CatalogoManual.esLocal(id)) return CatalogoManual.editar(context, seccion, id, campo, valor)
+        if (CatalogoManual.esLocal(context, id)) return CatalogoManual.editar(context, seccion, id, campo, valor)
         val actual = findT(context, seccion, id) ?: return null
         val campos = LinkedHashMap(actual.campos)
         campos[campo] = valor
@@ -206,6 +219,7 @@ object Catalogo {
         old.deleteRecursively()
         cache = null
         thumbs.evictAll()
+        CatalogoManual.confirmar(context, parsed.recibosManuales)
         limpiarPendientes(context, parsed)
         notifyChanged()
         return parsed

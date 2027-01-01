@@ -1,6 +1,8 @@
 package mx.jorge.cornucopia.reloj
 
 import android.content.Context
+import android.net.Uri
+import com.google.android.gms.wearable.PutDataMapRequest
 import android.os.Handler
 import android.os.Looper
 import androidx.wear.tiles.TileService
@@ -35,6 +37,7 @@ object Enlace {
     const val PATH_SETTINGS = "/cornucopia/ajustes"
     /** 1.2: el reloj imprimió directo; el teléfono lo anota. */
     const val PATH_PRINTED = "/cornucopia/impreso"
+    const val PATH_MANUAL = "/cornucopia/manual/"
     const val PHONE_CAPABILITY = "cornucopia_telefono"
 
     const val NO_PHONE = "NO ENCUENTRO EL TELÉFONO. REVISA QUE ESTÉ CERCA, CON BLUETOOTH Y CON CORNUCOPIA 1.29 O MÁS NUEVA."
@@ -69,9 +72,21 @@ object Enlace {
         fun escuchar(context: Context, alRecibir: (path: String, data: ByteArray) -> Unit): () -> Unit
         /** Lee los datos que ya están sincronizados (por si el servicio no los recibió). */
         fun revisarDatos(context: Context)
+        fun publicarManual(context: Context, id: String, raw: String) {}
+        fun retirarManual(context: Context, id: String) {}
     }
 
     object PlayServices : Transporte {
+        override fun publicarManual(context: Context, id: String, raw: String) {
+            val req = PutDataMapRequest.create(PATH_MANUAL + id)
+            req.dataMap.putString("registro", raw)
+            Tasks.await(Wearable.getDataClient(context).putDataItem(req.asPutDataRequest().setUrgent()), 20, TimeUnit.SECONDS)
+        }
+        override fun retirarManual(context: Context, id: String) {
+            val node = Tasks.await(Wearable.getNodeClient(context).localNode, 10, TimeUnit.SECONDS)
+            val uri = Uri.Builder().scheme("wear").authority(node.id).path(PATH_MANUAL + id).build()
+            Tasks.await(Wearable.getDataClient(context).deleteDataItems(uri), 20, TimeUnit.SECONDS)
+        }
         override fun telefono(context: Context): String? {
             val info = Tasks.await(Wearable.getCapabilityClient(context)
                 .getCapability(PHONE_CAPABILITY, CapabilityClient.FILTER_REACHABLE), 10, TimeUnit.SECONDS)
@@ -121,6 +136,7 @@ object Enlace {
         val app = context.applicationContext
         executor.execute {
             runCatching { transporte.revisarDatos(app) }
+            for ((id, raw) in CatalogoManual.pendientes(app)) runCatching { transporte.publicarManual(app, id, raw) }
             runCatching {
                 val nodo = transporte.telefono(app) ?: return@runCatching
                 for (p in Catalogo.pendientesPorMandar(app)) {
@@ -128,6 +144,22 @@ object Enlace {
                 }
                 transporte.enviar(app, nodo, PATH_SYNC, ByteArray(0))
             }
+        }
+    }
+
+    fun publicarManual(context: Context, id: String) {
+        val app = context.applicationContext
+        executor.execute {
+            // Read at send time, so a queued older revision cannot replace a newer revision.
+            val raw = CatalogoManual.pendientes(app).firstOrNull { it.first == id }?.second ?: return@execute
+            runCatching { transporte.publicarManual(app, id, raw) }
+        }
+    }
+
+    fun retirarManual(context: Context, id: String) {
+        val app = context.applicationContext
+        executor.execute {
+            if (!CatalogoManual.esLocal(app, id)) runCatching { transporte.retirarManual(app, id) }
         }
     }
 
@@ -201,7 +233,10 @@ object Datos {
 
     fun catalogo(context: Context, map: DataMap) {
         val hash = map.getString("hash", "")
-        if (hash.isNotEmpty() && hash == Catalogo.copia(context).hash) return
+        if (hash.isNotEmpty() && hash == Catalogo.copia(context).hash) {
+            CatalogoManual.confirmar(context, Catalogo.copia(context).recibosManuales)
+            return
+        }
         val asset = map.getAsset("paquete") ?: return
         Catalogo.install(context, leerAsset(context, asset).inputStream())
     }

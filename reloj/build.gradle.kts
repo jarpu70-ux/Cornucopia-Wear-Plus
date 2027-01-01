@@ -14,7 +14,7 @@ val copiarMotor = tasks.register<Sync>("copiarMotor") {
         include(
             "PrinterLink.kt", "PrintSession.kt", "DirectLabels.java", "Recipes.kt", "PrintSettings.kt",
             "PrinterProfile.kt", "PrinterStatusStore.kt", "LabelRenderer.kt", "Code128.kt",
-            "Code128Codec.java", "BarcodeKind.java", "Ean13Codec.java",
+            "Code128Codec.java", "BarcodeKind.java", "Ean13Codec.java", "CatalogInput.java",
         )
     }
     into(motorDir.map { it.dir("mx/jorge/cornucopia") })
@@ -31,8 +31,8 @@ android {
         applicationId = "mx.jorge.cornucopia"
         minSdk = 30
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 8
+        versionName = "1.7"
     }
 
     signingConfigs {

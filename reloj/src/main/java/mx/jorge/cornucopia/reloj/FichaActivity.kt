@@ -1,6 +1,7 @@
 package mx.jorge.cornucopia.reloj
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -28,6 +29,7 @@ class FichaActivity : Activity() {
     override fun onStart() {
         super.onStart()
         Catalogo.addListener(refresh)
+        build()
     }
 
     override fun onResume() {
@@ -86,6 +88,19 @@ class FichaActivity : Activity() {
         }
         content.addView(card, Ui.widthPx(this, labelWidth, dp(6)))
 
+        if (CatalogoManual.esLocal(this, p.id)) {
+            content.addView(Ui.text(this, CatalogoManual.estado(this, p.id), 9f, Ui.WARN, lines = 3), Ui.wrap(dp(5)))
+            content.addView(Ui.button(this, "EDITAR PRODUCTO", primary = false, sizeSp = 10f).apply {
+                setOnClickListener { startActivity(Intent(this@FichaActivity, NuevoCatalogoActivity::class.java)
+                    .putExtra(NuevoCatalogoActivity.EXTRA_ID, p.id)) }
+            }, Ui.wrap(dp(5)))
+            content.addView(Ui.button(this, "ELIMINAR LOCAL", primary = false, sizeSp = 10f).apply {
+                setOnClickListener { AlertDialog.Builder(this@FichaActivity).setTitle("¿ELIMINAR PRODUCTO?")
+                    .setMessage("SI YA LLEGÓ AL TELÉFONO, ELIMÍNALO TAMBIÉN ALLÍ.")
+                    .setPositiveButton("ELIMINAR") { _, _ -> if (CatalogoManual.eliminar(this@FichaActivity, p.id)) finish() }
+                    .setNegativeButton("CANCELAR", null).show() }
+            }, Ui.wrap(dp(4)))
+        }
         val print = Ui.button(this, "IMPRIMIR")
         print.setOnClickListener {
             startActivity(Intent(this, ImprimirActivity::class.java).putExtra(ImprimirActivity.EXTRA_ID, p.id))

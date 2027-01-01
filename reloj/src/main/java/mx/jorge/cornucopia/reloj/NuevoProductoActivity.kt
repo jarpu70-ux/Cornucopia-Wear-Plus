@@ -10,7 +10,7 @@ import android.widget.EditText
 import android.widget.Toast
 import androidx.wear.input.RemoteInputIntentHelper
 
-/** Entry for a single T product, without changing the phone's catalogue or formula engine. */
+/** Entry for a single T product; saved records synchronize, print-only records remain temporary. */
 class NuevoProductoActivity : Activity() {
     companion object {
         const val EXTRA_SECCION = "seccion"
@@ -112,8 +112,8 @@ class NuevoProductoActivity : Activity() {
         if (mensaje.isNotBlank()) content.addView(Ui.text(this, mensaje.uppercase(), 10f, Ui.WARN, lines = 5),
             Ui.widthPx(this, width, dp(5)))
         button("SOLO IMPRIMIR", true) { imprimir() }
-        button("GUARDAR EN RELOJ") { guardar() }
-        content.addView(Ui.text(this, "LOS PRODUCTOS MANUALES SON LOCALES. IMPRESIÓN DIRECTA NIIMBOT.", 9f,
+        button("GUARDAR Y SINCRONIZAR") { guardar() }
+        content.addView(Ui.text(this, "SE ENVÍA AL TELÉFONO CUANDO HAYA CONEXIÓN.", 9f,
             Ui.MUTED, lines = 4), Ui.widthPx(this, width, dp(6)))
         val y = scroll.scrollY
         scroll.removeAllViews()
@@ -227,7 +227,7 @@ class NuevoProductoActivity : Activity() {
         if (result.isFailure) {
             saving = false; error = result.exceptionOrNull()?.message ?: "NO SE GUARDÓ"; build(); return
         }
-        Toast.makeText(this, "GUARDADO EN EL RELOJ", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "GUARDADO · PENDIENTE DE SINCRONIZAR", Toast.LENGTH_SHORT).show()
         startActivity(Intent(this, FichaTActivity::class.java)
             .putExtra(FichaTActivity.EXTRA_SECCION, p.seccion).putExtra(FichaTActivity.EXTRA_ID, p.id))
         finish()

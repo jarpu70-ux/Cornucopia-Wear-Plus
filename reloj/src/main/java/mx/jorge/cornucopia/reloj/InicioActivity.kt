@@ -82,9 +82,9 @@ class InicioActivity : Activity() {
         }
         run {
             val size = dp(38)
-            val catalogo = Ui.fila(this, Ui.etiqueta("C", size), "CATÁLOGO", count(copia.productos.size))
+            val catalogo = Ui.fila(this, Ui.etiqueta("C", size), "CATÁLOGO", count(Catalogo.productos(this).size))
             catalogo.setOnClickListener { startActivity(Intent(this, CatalogoActivity::class.java)) }
-            if (copia.hash.isNotEmpty()) content.addView(catalogo, matchWidth(dp(6)))
+            content.addView(catalogo, matchWidth(dp(6)))
             for (s in Secciones.TODAS) {
                 val n = Catalogo.productosT(this, s.key).size
                 val row = Ui.fila(this, Ui.etiqueta(s.etiqueta, size), s.key, count(n))
@@ -105,7 +105,7 @@ class InicioActivity : Activity() {
             content.addView(toggle, Ui.wrap(dp(10)))
             content.addView(Ui.text(this, if (directo) "SI NO ENCUENTRA LA IMPRESORA, USA EL TELÉFONO (NO PARA PRODUCTOS LOCALES)"
                 else "POR TELÉFONO · LOS PRODUCTOS LOCALES REQUIEREN DIRECTO", 8f, Ui.MUTED, lines = 2), Ui.wrap(dp(4)))
-            val pendientes = Catalogo.pendientesPorMandar(this).size
+            val pendientes = Catalogo.pendientesPorMandar(this).size + CatalogoManual.pendientes(this).size
             if (pendientes > 0) {
                 content.addView(Ui.text(this, if (pendientes == 1) "1 CAMBIO POR CONFIRMAR EN EL TELÉFONO"
                     else "$pendientes CAMBIOS POR CONFIRMAR EN EL TELÉFONO", 8.5f, Ui.WARN, lines = 2), Ui.wrap(dp(6)))

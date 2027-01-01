@@ -393,8 +393,8 @@ object CatalogBackup {
 
     /** SÍ: tu producto toma los valores del respaldo (conserva su id, no se duplica). */
     @JvmStatic
-    fun replaceWith(context: Context, conflict: Conflict): Boolean {
-        val key = SECTIONS[conflict.section] ?: return false
+    fun replaceWith(context: Context, conflict: Conflict): Boolean = synchronized(CatalogStore::class.java) {
+        val key = SECTIONS[conflict.section] ?: return@synchronized false
         val prefs = context.getSharedPreferences(CATALOG_PREFS, Context.MODE_PRIVATE)
         val list = runCatching { JSONArray(prefs.getString(key, "[]")) }.getOrDefault(JSONArray())
         for (i in 0 until list.length()) {
@@ -406,9 +406,9 @@ object CatalogBackup {
             list.put(i, replacement)
             prefs.edit().putString(key, list.toString()).apply()
             context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).edit().remove("hash").apply()
-            return true
+            return@synchronized true
         }
-        return false
+        false
     }
 
     private fun nameKey(item: JSONObject): String = Search.normalize(item.optString("name"))
@@ -420,7 +420,7 @@ object CatalogBackup {
      * Antes de cambiar nada guarda una copia de seguridad de lo que había.
      */
     @JvmStatic
-    fun importWithConflicts(context: Context, parsed: Parsed, replace: Boolean): ImportResult {
+    fun importWithConflicts(context: Context, parsed: Parsed, replace: Boolean): ImportResult = synchronized(CatalogStore::class.java) {
         val conflicts = ArrayList<Conflict>()
         // Copia de seguridad de lo actual antes de cambiar nada.
         safetyBackup(context)
@@ -493,7 +493,7 @@ object CatalogBackup {
             ProductPhotos.fromBase64(context, toId, data)
         }
         context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).edit().remove("hash").apply()
-        return ImportResult(changed, conflicts)
+        ImportResult(changed, conflicts)
     }
 
     private fun signature(section: String, item: JSONObject): String? {

@@ -31,6 +31,8 @@ class TecladoActivity : Activity() {
         const val EXTRA_VALUE = "valor"
         const val EXTRA_DIGITS = "digitos"
         const val EXTRA_AUTO_VOICE = "auto_voz"
+        const val EXTRA_CODIGO = "solo_codigo"
+        const val EXTRA_OPCIONAL = "opcional"
         private const val REQ_VOZ = 31
         private const val REQ_VOZ_WEAR = 32
 
@@ -59,7 +61,9 @@ class TecladoActivity : Activity() {
         private set
     private var nuevo = true
     private var digitos = 0
-    private val maxDigits: Int get() = if (intent.getStringExtra(EXTRA_KEY) == "unitPrice") 4 else 8
+    private val codigo: Boolean get() = intent.getBooleanExtra(EXTRA_CODIGO, false)
+    private val opcional: Boolean get() = intent.getBooleanExtra(EXTRA_OPCIONAL, false)
+    private val maxDigits: Int get() = if (codigo) 80 else if (intent.getStringExtra(EXTRA_KEY) == "unitPrice") 4 else 8
     private lateinit var display: TextView
     private lateinit var aviso: TextView
     private lateinit var ok: TextView
@@ -85,12 +89,13 @@ class TecladoActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Ui.TEXT)
             gravity = Gravity.CENTER
-            maxLines = 1
+            maxLines = if (codigo) 2 else 1
+            if (codigo) setAutoSizeTextTypeUniformWithConfiguration(7, 17, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             background = Ui.rounded(Ui.INSET, dp(10).toFloat())
             contentDescription = "VALOR · TOCA PARA REESCRIBIR EL NÚMERO"
             setOnClickListener { nuevo = true; refresh() }
         }
-        at(display, 0.5f, 0.215f, (side * 0.42f).toInt(), (side * 0.1f).toInt())
+        at(display, 0.5f, 0.215f, (side * 0.42f).toInt(), (side * (if (codigo) 0.13f else 0.1f)).toInt())
         val mic = ImageView(this).apply {
             setImageResource(R.drawable.ic_mic)
             contentDescription = "DICTAR NÚMERO"
@@ -111,7 +116,7 @@ class TecladoActivity : Activity() {
         at(tecla("0") { escribir("0") }, xs[1], ys[3], key, key)
         ok = tecla("OK", primary = true) { aceptar() }.apply { textSize = 12f }
         at(ok, xs[2], ys[3], key, key)
-        if (digitos == 0) {
+        if (digitos == 0 && !codigo) {
             // Punto decimal junto al valor (no cabe una quinta fila en la pantalla redonda).
             at(tecla(".") { escribir(".") }.apply { contentDescription = "PUNTO" }, 0.8f, 0.215f,
                 (side * 0.1f).toInt(), (side * 0.1f).toInt())
@@ -157,7 +162,7 @@ class TecladoActivity : Activity() {
     }
 
     fun escribir(c: String) {
-        if (c == "." && digitos > 0) return
+        if (c == "." && (digitos > 0 || codigo)) return
         if (c != "." && (c.length != 1 || c[0] !in '0'..'9')) return
         if (nuevo) { texto = ""; nuevo = false }
         if (c == ".") {
@@ -177,13 +182,17 @@ class TecladoActivity : Activity() {
     private fun campo() = Secciones.Campo(intent.getStringExtra(EXTRA_KEY).orEmpty(), "", digitos)
 
     private fun problemaActual(): String? =
-        if (digitos > 0 && texto.any { it !in '0'..'9' }) "SOLO DÍGITOS 0–9"
+        if (opcional && (texto.isEmpty() || texto.matches(Regex("[0-9]+(?:\\.[0-9]+)?")) && texto.replace(".", "").length <= maxDigits)) null
+        else if (codigo && digitos == 0) {
+            if (texto.isNotEmpty() && texto.length <= maxDigits && texto.all { it in '0'..'9' }) null else "INGRESA EL CÓDIGO"
+        }
+        else if (digitos > 0 && texto.any { it !in '0'..'9' }) "SOLO DÍGITOS 0–9"
         else if (digitos == 0 && texto.count { it in '0'..'9' } > maxDigits) "DEMASIADOS DÍGITOS"
         else Secciones.problema(campo(), texto)
 
     fun dictar() {
         val prompt = if (digitos > 0) "DICTA " + digitos + " DÍGITOS, UNO POR UNO"
-            else "DICTA DÍGITOS Y PUNTO DECIMAL"
+            else if (codigo) "DICTA LOS DÍGITOS DEL CÓDIGO" else "DICTA DÍGITOS Y PUNTO DECIMAL"
         val voice = intentDictado(prompt)
         val servicios = try {
             serviciosVoz(packageManager, packageManager.queryIntentActivities(voice, PackageManager.MATCH_DEFAULT_ONLY))
@@ -248,7 +257,10 @@ class TecladoActivity : Activity() {
         val raw: List<String> = if (requestCode == REQ_VOZ)
             data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).orEmpty()
         else listOfNotNull(RemoteInput.getResultsFromIntent(data)?.getCharSequence("voz_numero")?.toString())
-        val candidatos = raw.mapNotNull { DictadoNumerico.interpretar(it, digitos, maxDigits) }.distinct()
+        val candidatos = raw.mapNotNull {
+            val value = DictadoNumerico.interpretar(if (codigo) it.replace(Regex(",\\s+"), " ") else it, digitos, maxDigits)
+            value?.takeIf { v -> !codigo || v.all { c -> c in '0'..'9' } }
+        }.distinct()
         when (candidatos.size) {
             0 -> avisar("NO COINCIDE · DICTA O ESCRIBE")
             1 -> aplicarDictado(candidatos[0])

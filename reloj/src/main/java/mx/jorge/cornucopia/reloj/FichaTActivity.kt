@@ -68,7 +68,7 @@ class FichaTActivity : Activity() {
         val s = seccionKey ?: return
         val id = productId ?: return
         val updated = Catalogo.editarT(this, s, id, key, value) ?: return
-        if (!CatalogoManual.esLocal(updated.id)) Enlace.guardar(this, updated)
+        if (!CatalogoManual.esLocal(this, updated.id)) Enlace.guardar(this, updated)
         build()
     }
 
@@ -116,7 +116,7 @@ class FichaTActivity : Activity() {
 
         val fieldWidth = (side * 0.7f).toInt()
         for (campo in seccion.campos) {
-            val localSuffix = CatalogoManual.esLocal(p.id) && campo.key == "suffix"
+            val localSuffix = CatalogoManual.esLocal(this, p.id) && campo.key == "suffix"
             val box = campoView(if (localSuffix) "SUFIJO · 1 LETRA O DÍGITO" else campo.label,
                 p.campos[campo.key].orEmpty().ifEmpty { "—" }, campo.editable || localSuffix)
             if (localSuffix) box.setOnClickListener {
@@ -142,8 +142,8 @@ class FichaTActivity : Activity() {
         calculo.getOrNull()?.extras?.forEach { (label, value) ->
             content.addView(campoView(label, value, false, Ui.LAV), Ui.widthPx(this, fieldWidth, dp(5)))
         }
-        if (CatalogoManual.esLocal(p.id)) {
-            content.addView(Ui.text(this, "PRODUCTO LOCAL · IMPRESIÓN DIRECTA", 9f, Ui.MUTED, lines = 2), Ui.wrap(dp(6)))
+        if (CatalogoManual.esLocal(this, p.id)) {
+            content.addView(Ui.text(this, CatalogoManual.estado(this, p.id), 9f, Ui.MUTED, lines = 2), Ui.wrap(dp(6)))
         }
         if (p.pendiente) {
             content.addView(Ui.text(this, "CAMBIOS POR CONFIRMAR EN EL TELÉFONO", 8.5f, Ui.WARN, lines = 2), Ui.wrap(dp(6)))
@@ -157,11 +157,11 @@ class FichaTActivity : Activity() {
                 .putExtra(ImprimirActivity.EXTRA_SECCION, p.seccion).putExtra(ImprimirActivity.EXTRA_ID, p.id))
         }
         content.addView(print, Ui.widthPx(this, (side * 0.48f).toInt(), dp(9)))
-        if (CatalogoManual.esLocal(p.id)) {
+        if (CatalogoManual.esLocal(this, p.id)) {
             content.addView(Ui.button(this, "ELIMINAR LOCAL", primary = false, sizeSp = 10f).apply {
                 setOnClickListener {
                     AlertDialog.Builder(this@FichaTActivity).setTitle("¿ELIMINAR PRODUCTO?")
-                        .setMessage(p.name).setPositiveButton("ELIMINAR") { _, _ ->
+                        .setMessage(p.name + "\nSI YA LLEGÓ AL TELÉFONO, ELIMÍNALO TAMBIÉN ALLÍ.").setPositiveButton("ELIMINAR") { _, _ ->
                             if (CatalogoManual.eliminar(this@FichaTActivity, p.id)) finish()
                         }.setNegativeButton("CANCELAR", null).show()
                 }

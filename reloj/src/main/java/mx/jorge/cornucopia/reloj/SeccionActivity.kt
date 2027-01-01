@@ -154,7 +154,7 @@ class SeccionActivity : Activity() {
             val p = items[position]
             val name = p.name.trim().ifEmpty { "SIN NOMBRE" }.uppercase()
             val detail = Secciones.resumen(p) + when {
-                CatalogoManual.esLocal(p.id) -> " · LOCAL"
+                CatalogoManual.esLocal(this@SeccionActivity, p.id) -> " · PENDIENTE"
                 p.pendiente -> " · POR CONFIRMAR"
                 else -> ""
             }

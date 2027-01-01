@@ -19,10 +19,12 @@ public final class CatalogStore {
     private static final String KEY_T2 = "t2_items";
     private static final String KEY_SCANNED = "scanned_items";
     private static final String KEY_TRASH = "trash_items";
+    private static final String KEY_WATCH_RECEIPTS = "watch_manual_receipts";
 
     private final SharedPreferences prefs;
 
     public CatalogStore(Context context) {
+        synchronized (CatalogStore.class) {
         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         if (!prefs.contains(KEY_T1)) writeT1(defaultT1Items());
         if (!prefs.contains(KEY_T13)) prefs.edit().putString(KEY_T13, "[]").apply(); // sin productos de fábrica
@@ -31,6 +33,97 @@ public final class CatalogStore {
         if (!prefs.contains(KEY_T3)) prefs.edit().putString(KEY_T3, "[]").apply(); // sin productos de fábrica
         if (!prefs.contains(KEY_SCANNED)) prefs.edit().putString(KEY_SCANNED, "[]").apply();
         if (!prefs.contains(KEY_TRASH)) prefs.edit().putString(KEY_TRASH, "[]").apply();
+            }
+    }
+
+    /** Receipts are committed with the item, so replay cannot duplicate or resurrect it. */
+    private JSONObject watchReceipts() throws org.json.JSONException {
+        return new JSONObject(prefs.getString(KEY_WATCH_RECEIPTS, "{}"));
+    }
+
+    public JSONObject watchReceiptSummary() {
+        synchronized (CatalogStore.class) {
+            JSONObject summary = new JSONObject();
+            try {
+                JSONObject all = watchReceipts();
+                java.util.Iterator<String> ids = all.keys();
+                while (ids.hasNext()) {
+                    String id = ids.next(); JSONObject r = all.getJSONObject(id);
+                    summary.put(id, new JSONObject().put("revision", r.getLong("revision"))
+                            .put("estado", r.getString("estado")));
+                }
+            } catch (Exception ignored) {}
+            return summary;
+        }
+    }
+
+    private static String keyForSection(String s) {
+        switch (s) {
+            case "T1": return KEY_T1;
+            case "T1.2": return KEY_T12;
+            case "T1.3": return KEY_T13;
+            case "T2": return KEY_T2;
+            case "T3": return KEY_T3;
+            case "CATALOGO": return KEY_SCANNED;
+            default: throw new IllegalArgumentException("SECCIÓN DESCONOCIDA");
+        }
+    }
+
+    private static boolean sameRecord(JSONObject a, JSONObject b) {
+        if (a == null || b == null || a.length() != b.length()) return false;
+        java.util.Iterator<String> keys = a.keys();
+        while (keys.hasNext()) { String k = keys.next(); if (!b.has(k) || !a.optString(k).equals(b.optString(k))) return false; }
+        return true;
+    }
+
+    /** Only a validated watch record enters this method. Returns true for a durable new receipt. */
+    public boolean importWatchProduct(String section, String id, long revision, JSONObject record, String validationError)
+            throws org.json.JSONException {
+        synchronized (CatalogStore.class) {
+            JSONObject receipts = watchReceipts();
+            JSONObject prior = receipts.optJSONObject(id);
+            if (prior != null && revision <= prior.optLong("revision")) return false;
+            final String key = keyForSection(section);
+            JSONArray items = new JSONArray(prefs.getString(key, "[]")); // never replace corrupt data with an empty list
+            JSONObject previous = prior == null ? null : prior.optJSONObject("aplicado");
+            String status = validationError;
+            if (status.isEmpty() && prior != null && !section.equals(prior.optString("seccion"))) status = "ID YA EN OTRA SECCIÓN";
+            int index = -1;
+            JSONObject current = null;
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject row = items.optJSONObject(i);
+                if (row != null && id.equals(row.optString("id"))) { current = row; index = i; break; }
+            }
+            if (status.isEmpty() && previous != null && !sameRecord(current, previous))
+                status = "PRODUCTO MODIFICADO O ELIMINADO EN TELÉFONO";
+            if (status.isEmpty() && previous == null && current != null && !sameRecord(current, record))
+                status = "ID YA EXISTENTE EN TELÉFONO";
+            if (status.isEmpty() && previous == null && current == null) {
+                for (TrashItem item : getTrash()) if (id.equals(item.productId)) status = "PRODUCTO EN PAPELERA";
+            }
+            if (status.isEmpty() && KEY_SCANNED.equals(key)) {
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject row = items.optJSONObject(i);
+                    if (row != null && !id.equals(row.optString("id")) &&
+                            record.optString("payload").equals(row.optString("payload")))
+                        status = "CÓDIGO YA REGISTRADO EN TELÉFONO";
+                }
+            }
+            SharedPreferences.Editor edit = prefs.edit();
+            JSONObject receipt = new JSONObject().put("revision", revision).put("seccion", section);
+            if (status.isEmpty()) {
+                if (index < 0) items.put(record); else items.put(index, record);
+                edit.putString(key, items.toString());
+                receipt.put("estado", "ok").put("aplicado", record);
+            } else {
+                receipt.put("estado", status);
+                if (previous != null) receipt.put("aplicado", previous);
+            }
+            receipts.put(id, receipt);
+            if (!edit.putString(KEY_WATCH_RECEIPTS, receipts.toString()).commit())
+                throw new IllegalStateException("NO SE PUDO GUARDAR EL PRODUCTO");
+            return true;
+        }
     }
 
     public List<T1Item> getT1() {
@@ -101,6 +194,7 @@ public final class CatalogStore {
     }
 
     public void saveT3(T3Item value) {
+        synchronized (CatalogStore.class) {
         List<T3Item> items = getT3();
         boolean replaced = false;
         for (int i = 0; i < items.size(); i++) {
@@ -112,9 +206,11 @@ public final class CatalogStore {
         }
         if (!replaced) items.add(value);
         writeT3(items);
+            }
     }
 
     public void moveT3ToTrash(String id) {
+        synchronized (CatalogStore.class) {
         List<T3Item> items = getT3();
         for (int i = 0; i < items.size(); i++) {
             T3Item item = items.get(i);
@@ -128,9 +224,11 @@ public final class CatalogStore {
             writeT3(items);
             return;
         }
+            }
     }
 
     public void reorderT3(List<String> ids) {
+        synchronized (CatalogStore.class) {
         List<T3Item> items = getT3();
         List<T3Item> ordered = new ArrayList<>();
         for (String id : ids) for (T3Item item : items) {
@@ -138,6 +236,7 @@ public final class CatalogStore {
         }
         for (T3Item item : items) if (!ordered.contains(item)) ordered.add(item);
         writeT3(ordered);
+            }
     }
 
     private void writeT3(List<T3Item> items) {
@@ -154,6 +253,7 @@ public final class CatalogStore {
     }
 
     public void saveT1(T1Item value) {
+        synchronized (CatalogStore.class) {
         List<T1Item> items = getT1();
         boolean replaced = false;
         for (int i = 0; i < items.size(); i++) {
@@ -165,9 +265,11 @@ public final class CatalogStore {
         }
         if (!replaced) items.add(value);
         writeT1(items);
+            }
     }
 
     public void saveT2(T2Item value) {
+        synchronized (CatalogStore.class) {
         List<T2Item> items = getT2();
         boolean replaced = false;
         for (int i = 0; i < items.size(); i++) {
@@ -179,9 +281,11 @@ public final class CatalogStore {
         }
         if (!replaced) items.add(value);
         writeT2(items);
+            }
     }
 
     public void saveT12(T12Item value) {
+        synchronized (CatalogStore.class) {
         List<T12Item> items = getT12();
         boolean replaced = false;
         for (int i = 0; i < items.size(); i++) {
@@ -193,6 +297,7 @@ public final class CatalogStore {
         }
         if (!replaced) items.add(value);
         writeT12(items);
+            }
     }
 
     public List<ScannedItem> getScanned() {
@@ -208,6 +313,7 @@ public final class CatalogStore {
     }
 
     public void saveScanned(ScannedItem value) {
+        synchronized (CatalogStore.class) {
         List<ScannedItem> items = getScanned();
         boolean replaced = false;
         for (int i = 0; i < items.size(); i++) {
@@ -219,6 +325,7 @@ public final class CatalogStore {
         }
         if (!replaced) items.add(value);
         writeScanned(items);
+            }
     }
 
     public ScannedItem findScanned(String id) {
@@ -237,12 +344,14 @@ public final class CatalogStore {
     }
 
     public void deleteScanned(String id) {
+        synchronized (CatalogStore.class) {
         if (id == null) return;
         List<ScannedItem> items = getScanned();
         for (int i = items.size() - 1; i >= 0; i--) {
             if (id.equals(items.get(i).id)) items.remove(i);
         }
         writeScanned(items);
+            }
     }
 
     public List<TrashItem> getTrash() {
@@ -270,6 +379,7 @@ public final class CatalogStore {
     }
 
     public void saveT13(T1Item value) {
+        synchronized (CatalogStore.class) {
         List<T1Item> items = getT13();
         boolean replaced = false;
         for (int i = 0; i < items.size(); i++) {
@@ -281,9 +391,11 @@ public final class CatalogStore {
         }
         if (!replaced) items.add(value);
         writeT13(items);
+            }
     }
 
     public void moveT13ToTrash(String id) {
+        synchronized (CatalogStore.class) {
         List<T1Item> items = getT13();
         for (int i = 0; i < items.size(); i++) {
             T1Item item = items.get(i);
@@ -297,10 +409,13 @@ public final class CatalogStore {
             writeT13(items);
             return;
         }
+            }
     }
 
     public void reorderT13(List<String> ids) {
+        synchronized (CatalogStore.class) {
         writeT13(orderT1(getT13(), ids));
+            }
     }
 
     private void writeT13(List<T1Item> items) {
@@ -317,6 +432,7 @@ public final class CatalogStore {
     }
 
     public void moveT1ToTrash(String id) {
+        synchronized (CatalogStore.class) {
         List<T1Item> items = getT1();
         for (int i = 0; i < items.size(); i++) {
             T1Item item = items.get(i);
@@ -330,9 +446,11 @@ public final class CatalogStore {
             writeT1(items);
             return;
         }
+            }
     }
 
     public void moveT12ToTrash(String id) {
+        synchronized (CatalogStore.class) {
         List<T12Item> items = getT12();
         for (int i = 0; i < items.size(); i++) {
             T12Item item = items.get(i);
@@ -348,9 +466,11 @@ public final class CatalogStore {
             writeT12(items);
             return;
         }
+            }
     }
 
     public void moveT2ToTrash(String id) {
+        synchronized (CatalogStore.class) {
         List<T2Item> items = getT2();
         for (int i = 0; i < items.size(); i++) {
             T2Item item = items.get(i);
@@ -365,9 +485,11 @@ public final class CatalogStore {
             writeT2(items);
             return;
         }
+            }
     }
 
     public void moveScannedToTrash(String id) {
+        synchronized (CatalogStore.class) {
         List<ScannedItem> items = getScanned();
         for (int i = 0; i < items.size(); i++) {
             ScannedItem item = items.get(i);
@@ -382,9 +504,11 @@ public final class CatalogStore {
             writeScanned(items);
             return;
         }
+            }
     }
 
     public void restoreTrash(String trashId) {
+        synchronized (CatalogStore.class) {
         List<TrashItem> items = getTrash();
         for (int i = 0; i < items.size(); i++) {
             TrashItem item = items.get(i);
@@ -436,14 +560,17 @@ public final class CatalogStore {
             writeTrash(items);
             return;
         }
+            }
     }
 
     public void deleteTrashForever(String trashId) {
+        synchronized (CatalogStore.class) {
         List<TrashItem> items = getTrash();
         for (int i = items.size() - 1; i >= 0; i--) {
             if (items.get(i).trashId.equals(trashId)) items.remove(i);
         }
         writeTrash(items);
+            }
     }
 
     private void addTrash(TrashItem item) {
@@ -469,15 +596,21 @@ public final class CatalogStore {
     }
 
     public void reorderT1(List<String> ids) {
+        synchronized (CatalogStore.class) {
         writeT1(orderT1(getT1(), ids));
+            }
     }
 
     public void reorderT2(List<String> ids) {
+        synchronized (CatalogStore.class) {
         writeT2(orderT2(getT2(), ids));
+            }
     }
 
     public void reorderT12(List<String> ids) {
+        synchronized (CatalogStore.class) {
         writeT12(orderT12(getT12(), ids));
+            }
     }
 
     public String newId(String prefix) {
@@ -506,9 +639,11 @@ public final class CatalogStore {
     }
 
     public void resetDefaults() {
+        synchronized (CatalogStore.class) {
         writeT1(defaultT1Items());
         writeT12(defaultT12Items());
         writeT2(defaultT2Items());
+            }
     }
 
     private static List<T1Item> defaultT1Items() {

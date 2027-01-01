@@ -81,7 +81,7 @@ class ImprimirActivity : Activity() {
             it.id == productId && it.seccion == seccion
         }
         ultimaConfirmada = if (repetir) Ultima.load(this) else null
-        soloLocal = intent.hasExtra(EXTRA_MANUAL) || CatalogoManual.esLocal(productId) ||
+        soloLocal = intent.hasExtra(EXTRA_MANUAL) || CatalogoManual.esLocal(this, productId) ||
             (repetir && ultimaConfirmada?.banderas?.split(",")?.contains("local") == true)
         val copia = Catalogo.copia(this)
         when {

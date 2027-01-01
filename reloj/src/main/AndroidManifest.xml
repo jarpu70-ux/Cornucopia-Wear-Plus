@@ -51,6 +51,9 @@
             android:name=".FichaTActivity"
             android:exported="false" />
         <activity
+            android:name=".NuevoCatalogoActivity"
+            android:exported="false" />
+        <activity
             android:name=".NuevoProductoActivity"
             android:exported="false" />
         <activity

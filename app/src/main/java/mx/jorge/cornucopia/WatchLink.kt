@@ -175,7 +175,10 @@ object WatchLink {
     /** ZIP con catalogo.json y fotos/<id>.jpg. */
     @JvmStatic
     fun buildPackage(context: Context): Package {
-        val items = CatalogStore(context).scanned
+        val (items, sectionSnapshot, receiptSnapshot) = synchronized(CatalogStore::class.java) {
+            val store = CatalogStore(context)
+            Triple(store.scanned, sections(store), store.watchReceiptSummary())
+        }
         val digest = MessageDigest.getInstance("SHA-1")
         val products = JSONArray()
         val photos = LinkedHashMap<String, File>()
@@ -192,7 +195,8 @@ object WatchLink {
         }
         val root = JSONObject().put("formato", 1).put("productos", products)
             .put("impresora", PrintSettings.printer(context).name)
-            .put("secciones", sections(CatalogStore(context)))
+            .put("secciones", sectionSnapshot)
+            .put("manuales", receiptSnapshot)
             .put("sugerida", JSONObject()
                 .put("CODE128", Recipes.suggestedDensity(context, true))
                 .put("EAN", Recipes.suggestedDensity(context, false)))

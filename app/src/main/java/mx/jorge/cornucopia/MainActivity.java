@@ -59,6 +59,11 @@ public final class MainActivity extends Activity {
     private final ExecutorService background = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private CatalogStore catalog;
+    private Runnable refreshManualList;
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener manualListener = (prefs, key) -> {
+        if (!"watch_manual_receipts".equals(key)) return;
+        main.post(() -> { if (!isFinishing() && !isDestroyed() && refreshManualList != null) refreshManualList.run(); });
+    };
     private GmsBarcodeScanner scanner;
     private Uri lastSavedImage;
     private Runnable currentBackAction;
@@ -149,10 +154,13 @@ public final class MainActivity extends Activity {
         CornucopiaWidget.updateAll(this);
         // Al volver (por ejemplo de CALIBRACIÓN) el estado pudo cambiar.
         if (currentBackAction == null) showHome();
+        else if (refreshManualList != null) refreshManualList.run();
         // 1.29: si hay reloj, que tenga el Catálogo al día (solo se manda si cambió).
         // 1.30: también las secciones T; cada cambio en el catálogo se manda solo.
+        getSharedPreferences("cod_catalog_v1", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(manualListener);
         WatchLink.listenCatalog(this);
         WatchLink.catalogChanged(this);
+        if (WatchLink.watchSeen(this)) background.execute(() -> WatchManual.INSTANCE.revisar(getApplicationContext()));
         maybeAskBackgroundForWatch();
     }
 
@@ -916,6 +924,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        getSharedPreferences("cod_catalog_v1", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(manualListener);
         super.onPause();
         // Si se sale de la app con un producto abierto, sus campos quedan guardados.
         if (editorAutoSave != null) editorAutoSave.run();
@@ -1069,6 +1078,7 @@ public final class MainActivity extends Activity {
         add.setOnClickListener(v -> showT1Editor(null));
         content.addView(add);
         setScreen(content);
+        refreshManualList = () -> showT1Products(catalog.getT1());
     }
 
     // ------------------------------------------------------------ T1.3
@@ -1099,6 +1109,7 @@ public final class MainActivity extends Activity {
         add.setOnClickListener(v -> showT13Editor(null));
         content.addView(add);
         setScreen(content);
+        refreshManualList = () -> showT13Products(catalog.getT13());
     }
 
     private void showT13Editor(CatalogStore.T1Item product) {
@@ -1219,6 +1230,7 @@ public final class MainActivity extends Activity {
         add.setOnClickListener(v -> showT3Editor(null));
         content.addView(add);
         setScreen(content);
+        refreshManualList = () -> showT3Products(catalog.getT3());
     }
 
     private void showT3Editor(CatalogStore.T3Item product) {
@@ -1434,6 +1446,7 @@ public final class MainActivity extends Activity {
         add.setOnClickListener(v -> showT12Editor(null));
         content.addView(add);
         setScreen(content);
+        refreshManualList = () -> showT12Products(catalog.getT12());
     }
 
     private void showT12Editor(CatalogStore.T12Item product) {
@@ -1558,6 +1571,7 @@ public final class MainActivity extends Activity {
         add.setOnClickListener(v -> showT2Editor(null));
         content.addView(add);
         setScreen(content);
+        refreshManualList = () -> showT2Products(catalog.getT2());
     }
 
     private LinearLayout verticalProductList() {
@@ -2208,6 +2222,7 @@ public final class MainActivity extends Activity {
             }
         }
         setScreen(content);
+        refreshManualList = () -> { if (!(getCurrentFocus() instanceof EditText)) showScannedCatalog(); };
     }
 
     /**
@@ -3635,6 +3650,7 @@ public final class MainActivity extends Activity {
     }
 
     private void setScreen(LinearLayout content) {
+        refreshManualList = null;
         // Al salir de un producto, sus campos se quedan guardados.
         flushEditor();
         // Lo escrito en INGRESAR PRODUCTO se conserva si se sale a otra pantalla.
