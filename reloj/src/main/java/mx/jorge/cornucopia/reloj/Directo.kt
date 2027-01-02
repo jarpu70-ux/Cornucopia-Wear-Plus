@@ -172,15 +172,39 @@ object Directo {
 
     fun quedan(context: Context): Int = PrinterStatusStore.remaining(context)
 
+    /** Consulta sin imprimir, con el mismo motor y candado Bluetooth de las impresiones. */
+    suspend fun actualizarEstado(context: Context, avisos: (String) -> Unit) {
+        PrinterLink.keepAliveMs = 0
+        PrintSession(context.applicationContext, scope).readStatus(object : PrintSession.Listener {
+            override fun onStatus(message: String) = avisos(corto(message))
+            override fun onPrinted(params: LabelParams) {}
+        })
+    }
+
     // ------------------------------------------------------------------ ajustes del teléfono
 
     /** Escribe en el reloj las preferencias del motor tal como están en el teléfono. */
     fun aplicarAjustes(context: Context, json: String) {
         val root = JSONObject(json)
+        val app = context.applicationContext
+        // La sincronización puede traer una lectura anterior a la que acaba de hacer
+        // el reloj. Conserva el estado más reciente y su detección de modelo/rollo,
+        // pero sigue importando las recetas y el modo de largo fijo/automático.
+        val status = app.getSharedPreferences("cornucopia_printer_status", Context.MODE_PRIVATE)
+        val localTime = status.getLong("time", 0L)
+        val remoteTime = root.optJSONObject("cornucopia_printer_status")
+            ?.optJSONObject("time")?.optLong("v", 0L) ?: 0L
+        val conservarLectura = localTime > 0L && localTime >= remoteTime
         for (name in root.keys()) {
             val values = root.optJSONObject(name) ?: continue
-            val edit = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear()
+            if (conservarLectura && name == "cornucopia_printer_status") continue
+            val prefs = app.getSharedPreferences(name, Context.MODE_PRIVATE)
+            val conservarDeteccion = conservarLectura && name == "cornucopia_print"
+            val printer = if (conservarDeteccion) prefs.getString("printer", null) else null
+            val detected = if (conservarDeteccion) prefs.getInt("label_detected", 0) else 0
+            val edit = prefs.edit().clear()
             for (key in values.keys()) {
+                if (conservarDeteccion && (key == "printer" || key == "label_detected")) continue
                 val e = values.optJSONObject(key) ?: continue
                 when (e.optString("t")) {
                     "s" -> edit.putString(key, e.optString("v"))
@@ -193,6 +217,10 @@ object Directo {
                         edit.putStringSet(key, (0 until (arr?.length() ?: 0)).map { arr!!.optString(it) }.toSet())
                     }
                 }
+            }
+            if (conservarDeteccion) {
+                if (printer != null) edit.putString("printer", printer)
+                if (detected > 0) edit.putInt("label_detected", detected)
             }
             edit.commit()
         }

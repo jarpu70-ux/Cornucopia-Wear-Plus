@@ -608,6 +608,94 @@ class RelojTest {
         assertEquals(2, prefs.getInt("D11_H.50.CODE128.density", 0))
     }
 
+    private fun Activity.muestraTexto(text: String): Boolean {
+        val found = ArrayList<View>()
+        window.decorView.findViewsWithText(found, text, View.FIND_VIEWS_WITH_TEXT)
+        return found.any { (it as? TextView)?.text?.toString() == text }
+    }
+
+    @Test
+    fun estadoEnInicioSinLecturaYConsultaDirectaSinImprimir() {
+        instalar()
+        val printer = mx.jorge.cornucopia.FakeNiimbot(
+            mx.jorge.cornucopia.PrinterProfile.D11_H.modelId,
+            battery = 2, rollBarcode = "01222281", rollTotal = 186, rollUsed = 180)
+        directoConImpresora(printer)
+        try {
+            val inicio = Robolectric.buildActivity(InicioActivity::class.java).setup().get()
+            assertTrue(inicio.muestraTexto("ETIQUETAS RESTANTES"))
+            assertTrue(inicio.muestraTexto("LARGO DE ETIQUETA"))
+            assertTrue(inicio.muestraTexto("BATERÍA"))
+            assertTrue(inicio.muestraTexto("AÚN SIN LECTURA"))
+            inicio.clickText("ACTUALIZAR ESTADO")
+            waitUntil(60_000) { inicio.muestraTexto("6 / 186") && inicio.muestraTexto("ACTUALIZAR ESTADO") }
+            assertTrue(inicio.muestraTexto("40 MM"))
+            assertTrue(inicio.muestraTexto("50%"))
+            assertTrue(printer.pages.isEmpty())
+            assertTrue(mx.jorge.cornucopia.PrinterStatusStore.rollIsLow(ctx))
+            // Otra lectura de preferencias debe reflejarse sin salir de Inicio.
+            val prefs = ctx.getSharedPreferences("cornucopia_printer_status", Context.MODE_PRIVATE)
+            prefs.edit().remove("total").remove("used").remove("detected").putInt("battery", -1).apply()
+            idle()
+            assertTrue(inicio.muestraTexto("SIN DETECTAR"))
+            assertFalse(inicio.muestraTexto("6 / 186"))
+            assertFalse(inicio.muestraTexto("50%"))
+        } finally {
+            mx.jorge.cornucopia.PrinterLink.transportFactory = realFactory
+        }
+    }
+
+    @Test
+    fun estadoDelTelefonoAnteriorNoPisaLecturaReciente() {
+        instalar()
+        val print = ctx.getSharedPreferences("cornucopia_print", Context.MODE_PRIVATE)
+        val status = ctx.getSharedPreferences("cornucopia_printer_status", Context.MODE_PRIVATE)
+        print.edit().putString("printer", "D11_H").putInt("label_detected", 40).apply()
+        status.edit().putLong("time", 2000L).putInt("battery", 3).putInt("total", 186)
+            .putInt("used", 10).putInt("detected", 40).apply()
+        fun ajustes(hora: Long) = JSONObject().put("cornucopia_print", JSONObject()
+            .put("printer", JSONObject().put("t", "s").put("v", "D110_M"))
+            .put("label_detected", JSONObject().put("t", "i").put("v", 50))
+            .put("label_mode", JSONObject().put("t", "i").put("v", 50)))
+            .put("cornucopia_printer_status", JSONObject()
+                .put("time", JSONObject().put("t", "l").put("v", hora))
+                .put("battery", JSONObject().put("t", "i").put("v", 2))
+                .put("total", JSONObject().put("t", "i").put("v", 150))
+                .put("used", JSONObject().put("t", "i").put("v", 60))
+                .put("detected", JSONObject().put("t", "i").put("v", 50)))
+        Directo.aplicarAjustes(ctx, ajustes(1000L).toString())
+        assertEquals(2000L, status.getLong("time", 0L))
+        assertEquals(176, Directo.quedan(ctx))
+        assertEquals("D11_H", Directo.impresora(ctx))
+        assertEquals(40, print.getInt("label_detected", 0))
+        assertEquals(50, print.getInt("label_mode", 0))
+        // La lectura más nueva del teléfono sí sustituye a la anterior.
+        Directo.aplicarAjustes(ctx, ajustes(3000L).toString())
+        assertEquals(3000L, status.getLong("time", 0L))
+        assertEquals(90, Directo.quedan(ctx))
+        assertEquals("D110_M", Directo.impresora(ctx))
+        assertEquals(50, print.getInt("label_detected", 0))
+    }
+
+    @Test
+    fun consultaFallidaConservaLaUltimaLectura() {
+        instalar()
+        directoConImpresora(null)
+        val prefs = ctx.getSharedPreferences("cornucopia_printer_status", Context.MODE_PRIVATE)
+        prefs.edit().putLong("time", 2000L).putInt("total", 150).putInt("used", 12)
+            .putInt("battery", 3).putInt("detected", 50).apply()
+        try {
+            val inicio = Robolectric.buildActivity(InicioActivity::class.java).setup().get()
+            inicio.clickText("ACTUALIZAR ESTADO")
+            waitUntil(60_000) { inicio.muestraTexto("NO SE PUDO CONECTAR. REVISA LA IMPRESORA Y BLUETOOTH.") }
+            assertTrue(inicio.muestraTexto("138 / 150"))
+            assertTrue(inicio.muestraTexto("75%"))
+            assertEquals(2000L, prefs.getLong("time", 0L))
+        } finally {
+            mx.jorge.cornucopia.PrinterLink.transportFactory = realFactory
+        }
+    }
+
     @Test
     fun imprimeDirectoConLaImpresora() {
         instalar()
@@ -621,6 +709,12 @@ class RelojTest {
             assertEquals(ImprimirActivity.Fase.LISTO, a.fase)
             assertEquals(2, printer.pages.size)
             assertEquals(listOf(1, 2), printer.pageDensities.toList())
+            // La misma conexión leyó el chip después de imprimir las dos etiquetas.
+            assertEquals(138, Directo.quedan(ctx))
+            assertEquals("75%", mx.jorge.cornucopia.PrinterStatusStore.batteryShort(ctx))
+            val inicio = Robolectric.buildActivity(InicioActivity::class.java).setup().get()
+            assertTrue(inicio.muestraTexto("138 / 150"))
+            assertTrue(inicio.muestraTexto("50 MM"))
             // No pasó por el teléfono para imprimir; solo le avisa para su registro.
             waitUntil { fake.enviados.any { it.second == Enlace.PATH_PRINTED } }
             assertTrue(fake.enviados.none { it.second == Enlace.PATH_PRINT })
